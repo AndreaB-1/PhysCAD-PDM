@@ -29,6 +29,11 @@ public static class Program
             else if (!args.Contains("--tray")) LocalServer.ShowRunning().GetAwaiter().GetResult();
             return 0;
         }
+        // If the agent ever dies, leave the reason where it can be found.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            try { File.AppendAllText(Path.Combine(AgentConfig.ConfigDir(), "crash.log"), $"{DateTime.Now:O} {e.ExceptionObject}\n\n"); } catch { }
+        };
         App.StartupUrl = url;
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
         return 0;

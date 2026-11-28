@@ -28,6 +28,12 @@ public sealed class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        // A glitch in the UI must never take the agent down: log it and carry on.
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            try { agent?.Log("UI error: " + e.Exception); } catch { }
+        };
         agent = new AgentService(AgentConfig.Load());
         agent.Notice += (text, level) => Dispatcher.UIThread.Post(() => Toast.Show(text, level));
         agent.Changed += () => Dispatcher.UIThread.Post(RebuildMenu);
@@ -81,9 +87,21 @@ public sealed class App : Application
         tray.ToolTipText = agent.Config.SignedIn ? $"PLM Lite Agent: {agent.Config.UserName} @ {agent.Config.ServerUrl}" : "PLM Lite Agent: not signed in";
     }
 
+    // One menu for the app's whole life: on macOS, giving the tray icon a new NativeMenu crashes
+    // ("The menu being updated does not match"), so we only ever change this one's items.
+    readonly NativeMenu menu = new();
+
     void RebuildMenu()
     {
-        var m = new NativeMenu();
+        try { FillMenu(); }
+        catch (Exception e) { agent.Log("menu: " + e.Message); }
+        UpdateIcon();
+    }
+
+    void FillMenu()
+    {
+        var items = new List<NativeMenuItemBase>();
+        var m = new MenuList(items);
         var cfg = agent.Config;
         m.Add(new NativeMenuItem(cfg.SignedIn ? $"{cfg.UserName} · {new Uri(cfg.ServerUrl).Authority}" : "Not signed in") { IsEnabled = false });
         m.Add(new NativeMenuItemSeparator());
@@ -111,8 +129,15 @@ public sealed class App : Application
         }
         m.Add(Item(cfg.SignedIn ? "Settings…" : "Sign in…", () => ShowSettings(false)));
         m.Add(Item("Quit", () => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown()));
-        tray.Menu = m;
-        UpdateIcon();
+        menu.Items.Clear();
+        foreach (var i in items) menu.Items.Add(i);
+        if (tray.Menu != menu) tray.Menu = menu;
+    }
+
+    /// <summary>Collects the top-level items so the live menu is changed in one go.</summary>
+    sealed class MenuList(List<NativeMenuItemBase> items)
+    {
+        public void Add(NativeMenuItemBase i) => items.Add(i);
     }
 
     static NativeMenuItem Item(string text, Action click)
