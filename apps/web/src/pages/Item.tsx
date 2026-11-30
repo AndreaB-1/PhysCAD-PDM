@@ -29,6 +29,37 @@ export type ItemDetail = {
   role: "admin" | "editor" | "viewer";
 };
 
+/**
+ * How a baseline is shown. Every baseline is frozen once saved; "wip" in the data only means "not checked in".
+ * - checked_in: confirmed by a check-in.
+ * - wip: the newest save of the current check-out (what a check-in would confirm).
+ * - save: an earlier save of the current check-out (discarded with it if the check-out is cancelled).
+ * - intermediate: an earlier save from a check-out that has ended (kept as a record).
+ */
+type SaveKind = "checked_in" | "wip" | "save" | "intermediate";
+export function baselineKinds(d: Pick<ItemDetail, "revisions" | "lock">): Map<string, SaveKind> {
+  const kinds = new Map<string, SaveKind>();
+  const since = d.lock ? new Date(d.lock.since).getTime() : null;
+  const open = since === null ? [] : (d.revisions[0]?.baselines ?? []).filter((b) => b.status === "wip" && new Date(b.createdAt).getTime() > since);
+  const newest = open.reduce<Baseline | null>((a, b) => (!a || b.seq > a.seq ? b : a), null);
+  for (const b of d.revisions.flatMap((r) => r.baselines)) {
+    kinds.set(b.id, b.status === "checked_in" ? "checked_in" : b.id === newest?.id ? "wip" : open.includes(b) ? "save" : "intermediate");
+  }
+  return kinds;
+}
+
+const SAVE_KIND: Record<SaveKind, { label: string; color: string; title: string }> = {
+  checked_in: { label: "Checked in", color: "#10b981", title: "Confirmed by a check-in" },
+  wip: { label: "WIP", color: "#f59e0b", title: "The latest save while checked out: checking in confirms it" },
+  save: { label: "Save", color: "#64748b", title: "An earlier save of this check-out: discarded if the check-out is cancelled" },
+  intermediate: { label: "Intermediate", color: "#64748b", title: "An earlier save between check-ins, kept as a record (frozen like every baseline)" },
+};
+
+export function SaveKindChip({ kind }: { kind: SaveKind | undefined }) {
+  const k = SAVE_KIND[kind ?? "intermediate"];
+  return <Chip color={k.color} title={k.title}>{k.label}</Chip>;
+}
+
 const KIND_LABEL: Record<string, string> = { native: "PhysCAD", step: "STEP", stl: "STL", glb: "GLB (3D)", png: "Picture", "3mf": "3MF", obj: "OBJ", pdf: "PDF" };
 
 /** A STEP was uploaded in the last 5 minutes and the server hasn't produced the 3D model yet. */
@@ -65,6 +96,7 @@ export function ItemPage() {
   if (!d) return <div className="flex justify-center py-20"><Spinner /></div>;
 
   const myId = me.data?.user?.id;
+  const kinds = baselineKinds(d);
   const mine = d.lock?.userId === myId;
   const canEdit = d.role !== "viewer";
   const latestRev = d.revisions[0]!;
@@ -144,7 +176,9 @@ export function ItemPage() {
               <button onClick={() => setView("picture")} className={cx("flex items-center gap-1 rounded px-2 py-1 text-xs", view === "picture" ? "bg-panel2 font-medium" : "text-muted")}><ImageIcon className="size-3.5" />Picture</button>
               <button onClick={() => setView("3d")} className={cx("flex items-center gap-1 rounded px-2 py-1 text-xs", view === "3d" ? "bg-panel2 font-medium" : "text-muted")}><Rotate3d className="size-3.5" />3D</button>
             </div>
-            {selected && <span className="text-xs text-muted">Baseline <span className="mono">{selected.label}</span>{selected.status === "wip" && <span className="ml-1 text-amber-500">(work in progress)</span>}</span>}
+            {selected && <span className="text-xs text-muted">Baseline <span className="mono">{selected.label}</span>{kinds.get(selected.id) === "wip" ? <span className="ml-1 text-amber-500">(work in progress)</span>
+              : kinds.get(selected.id) === "save" ? <span className="ml-1 text-muted">(earlier save)</span>
+              : kinds.get(selected.id) === "intermediate" ? <span className="ml-1 text-muted">(intermediate save)</span> : null}</span>}
           </div>
           {view === "picture" ? <Thumb fileId={png?.id} className="aspect-[4/3] w-full" alt={d.item.number} />
             : glb ? <Suspense fallback={<div className="flex aspect-[4/3] items-center justify-center"><Spinner /></div>}><Viewer3D url={fileUrl(glb.id)} /></Suspense>
@@ -156,7 +190,7 @@ export function ItemPage() {
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
             <dt className="text-muted">Checked in</dt><dd className="mono">{d.current?.label ?? "—"}</dd>
             <dt className="text-muted">Latest released</dt><dd className="mono">{d.released?.label ?? "—"}</dd>
-            <dt className="text-muted">Latest baseline</dt><dd className="mono">{d.latest ? <>{d.latest.label}{d.latest.status === "wip" && <span className="ml-1 text-amber-500">WIP</span>}</> : "—"}</dd>
+            <dt className="text-muted">Latest baseline</dt><dd className="mono">{d.latest ? <>{d.latest.label}{kinds.get(d.latest.id) === "wip" ? <span className="ml-1 text-amber-500">WIP</span> : kinds.get(d.latest.id) !== "checked_in" && <span className="ml-1 font-sans text-xs text-muted">{SAVE_KIND[kinds.get(d.latest.id) ?? "intermediate"].label}</span>}</> : "—"}</dd>
             <dt className="text-muted">Type</dt><dd>{d.item.type === "assembly" ? "Assembly" : "Part"}</dd>
             <dt className="text-muted">Created</dt><dd>{fmtDate(d.item.createdAt)}</dd>
             <dt className="text-muted">Document name</dt><dd className="mono text-xs">{d.item.number} - {d.item.description}</dd>
@@ -201,6 +235,7 @@ export function ItemPage() {
 
 function History({ d, selectedId, onSelect }: { d: ItemDetail; selectedId?: string; onSelect: (id: string) => void }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const kinds = baselineKinds(d);
   if (!d.revisions.some((r) => r.baselines.length)) return <Empty title="No baselines yet">Check the item out, open it in PhysCAD and save: every save records a baseline. You can also upload a .physcad file here.</Empty>;
   return (
     <div className="space-y-4">
@@ -221,7 +256,7 @@ function History({ d, selectedId, onSelect }: { d: ItemDetail; selectedId?: stri
               {r.baselines.map((b) => (
                 <tr key={b.id} onClick={() => onSelect(b.id)} className={cx("cursor-pointer border-b border-line last:border-0", b.id === selectedId ? "bg-accent/8" : "hover:bg-panel2")}>
                   <td className="w-24 px-4 py-2 mono font-medium">{b.label}</td>
-                  <td className="w-28 py-2">{b.status === "wip" ? <Chip color="#f59e0b">WIP</Chip> : <Chip color="#10b981">Checked in</Chip>}</td>
+                  <td className="w-32 py-2"><SaveKindChip kind={kinds.get(b.id)} /></td>
                   <td className="py-2">{b.comment || <span className="text-muted">—</span>}{b.uses.length > 0 && <span className="ml-2 text-xs text-muted">uses {b.uses.length}</span>}</td>
                   <td className="py-2 text-muted">{b.author}</td>
                   <td className="px-4 py-2 text-right text-xs text-muted" title={fmtDate(b.createdAt)}>{fmtAgo(b.createdAt)}</td>
@@ -299,7 +334,8 @@ function WhereUsed({ itemId }: { itemId: string }) {
 }
 
 function FilesTab({ d }: { d: ItemDetail }) {
-  const rows = d.revisions.flatMap((r) => r.baselines.flatMap((b) => b.files.map((f) => ({ ...f, label: b.label, status: b.status }))));
+  const kinds = baselineKinds(d);
+  const rows = d.revisions.flatMap((r) => r.baselines.flatMap((b) => b.files.map((f) => ({ ...f, label: b.label, kind2: kinds.get(b.id) }))));
   if (!rows.length) return <Empty title="No files yet" />;
   return (
     <Card className="overflow-x-auto">
@@ -309,7 +345,7 @@ function FilesTab({ d }: { d: ItemDetail }) {
           {rows.map((f) => (
             <tr key={f.id} className="border-b border-line last:border-0">
               <td className="p-2 pl-4 mono text-xs">{f.name}</td><td className="p-2">{KIND_LABEL[f.kind] ?? f.kind}</td>
-              <td className="p-2 mono">{f.label}{f.status === "wip" && <span className="ml-1 text-amber-500">WIP</span>}</td><td className="p-2 text-muted">{fmtSize(f.size)}</td>
+              <td className="p-2 mono">{f.label}{f.kind2 !== "checked_in" && <span className={cx("ml-1 font-sans text-xs", f.kind2 === "wip" ? "text-amber-500" : "text-muted")}>{SAVE_KIND[f.kind2 ?? "intermediate"].label}</span>}</td><td className="p-2 text-muted">{fmtSize(f.size)}</td>
               <td className="p-2 pr-4 text-right"><a href={fileUrl(f.id, true)} className="text-accent hover:underline">Download</a></td>
             </tr>
           ))}
@@ -397,7 +433,7 @@ function UploadDialog({ open, onClose, itemId, onDone }: { open: boolean; onClos
           onDone(); onClose(); setFiles({}); setComment("");
         } catch (e) { setErr(e); } finally { setBusy(false); }
       }}>
-        <p className="text-sm text-muted">Normally the desktop agent does this on every save in PhysCAD. Baselines stay marked work in progress until check-in.</p>
+        <p className="text-sm text-muted">Normally the desktop agent does this on every save in PhysCAD. Each save is a baseline; the newest one is marked WIP until you check in.</p>
         <FilePicker files={files} setFiles={setFiles} />
         <Field label="Comment (optional)"><Input value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
         <ErrorText error={err} />
