@@ -90,7 +90,7 @@ export async function vaultRoutes(app: FastifyInstance, ctx: Ctx) {
       const existing = await tx.select().from(states).where(eq(states.vaultId, vaultId));
       const ids = new Map<string, string>();
       for (const [i, s] of input.entries()) {
-        const values = { name: s.name.trim(), color: s.color, sort: i, freezes: s.freezes, isRelease: s.isRelease, isInitial: s.isInitial, isImport: s.isImport, allowedRoles: s.allowedRoles, archived: false };
+        const values = { name: s.name.trim(), color: s.color, sort: i, freezes: s.freezes, isRelease: s.isRelease, isInitial: s.isInitial, isImport: s.isImport, hidden: s.hidden, allowedRoles: s.allowedRoles, archived: false };
         const match = existing.find((e) => e.id === s.id);
         if (match) { await tx.update(states).set(values).where(eq(states.id, match.id)); ids.set(values.name, match.id); }
         else { const [n] = await tx.insert(states).values({ ...values, vaultId, transitionsTo: [] }).returning(); ids.set(values.name, n!.id); }

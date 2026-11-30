@@ -1,12 +1,12 @@
 import { lazy, Suspense, useMemo, useState } from "react";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpCircle, Box, Boxes, ChevronDown, ChevronRight, Download, ExternalLink, FileUp, GitBranch, Image as ImageIcon,
-  Link2, Lock, LockOpen, Pencil, RotateCcw, Share2, ShieldAlert, Undo2, Rotate3d,
+  Archive, Link2, Lock, LockOpen, Pencil, RotateCcw, Share2, ShieldAlert, Trash2, Undo2, Rotate3d,
 } from "lucide-react";
 import { SHAREABLE_KINDS, revLabel, type RevScheme } from "@plm/shared";
-import { fileUrl, fmtAgo, fmtDate, fmtSize, get, patch, post } from "../api";
+import { api, fileUrl, fmtAgo, fmtDate, fmtSize, get, patch, post } from "../api";
 import { Button, Card, Chip, Dialog, Empty, ErrorText, Field, Input, Select, Spinner, StateChip, Tabs, Textarea, Thumb, cx } from "../components/ui";
 import { LockChip } from "./Items";
 import { ItemCollections } from "./Collections";
@@ -19,7 +19,7 @@ const Viewer3D = lazy(() => import("../components/Viewer3D"));
 type FileRow = { id: string; kind: string; size: number; name: string };
 type Uses = { number: string; rev: string | null; baseline: string | null; count: number; itemId: string | null; baselineId: string | null };
 type Baseline = { id: string; label: string; seq: number; status: "wip" | "checked_in"; author: string | null; comment: string; createdAt: string; uses: Uses[]; files: FileRow[] };
-type State = { id: string; name: string; color: string; freezes: boolean; isRelease: boolean; isInitial: boolean; allowedRoles: string[]; transitionsTo: string[] };
+type State = { id: string; name: string; color: string; freezes: boolean; isRelease: boolean; isInitial: boolean; hidden?: boolean; allowedRoles: string[]; transitionsTo: string[] };
 type Revision = { id: string; rev: string; frozen: boolean; createdAt: string; state: State; history: { at: string; by: string | null; note: string; from: string | null; to: string }[]; baselines: Baseline[] };
 export type ItemDetail = {
   item: { id: string; number: string; description: string; type: "part" | "assembly"; vaultId: string; createdAt: string };
@@ -85,7 +85,7 @@ export function ItemPage() {
   const [tab, setTab] = useState<"history" | "contains" | "whereused" | "files" | "activity">("history");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [viewChoice, setView] = useState<"picture" | "3d" | null>(null);
-  const [dialog, setDialog] = useState<null | "checkin" | "upload" | "state" | "share" | "rename" | "cancel" | "unlock">(null);
+  const [dialog, setDialog] = useState<null | "checkin" | "upload" | "state" | "share" | "rename" | "cancel" | "unlock" | "delete">(null);
   const [busy, setBusy] = useState(false);
   const [dl, setDl] = useState(false);
 
@@ -133,6 +133,7 @@ export function ItemPage() {
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
             <Chip title={d.item.type === "assembly" ? "Contains other parts" : "A single part"}>{d.item.type === "assembly" ? <><Boxes className="size-3" />Assembly</> : <><Box className="size-3" />Part</>}</Chip>
             <Chip>rev <span className="mono">{latestRev.rev}</span></Chip>
+            {latestRev.state.hidden && <Chip color="#64748b" title={`Archived: items in ${latestRev.state.name} are left out of lists and search. Change the state to bring it back.`}><Archive className="size-3" />Archived</Chip>}
             <StateChip state={latestRev.state} />
             {latestRev.frozen && <Chip color="#64748b">Frozen</Chip>}
             {d.lock ? <LockChip user={d.lock.user} since={d.lock.since} mine={mine} /> : <Chip color="#10b981"><LockOpen className="size-3" />Available</Chip>}
@@ -166,6 +167,7 @@ export function ItemPage() {
           </div>
           {canEdit && <Button onClick={() => setDialog("share")}><Share2 className="size-4" />Share</Button>}
           {canEdit && <Button onClick={() => setDialog("state")}><RotateCcw className="size-4" />Change state</Button>}
+          {d.role === "admin" && <Button variant="ghost" title="Delete this item for good (vault admins)" onClick={() => setDialog("delete")}><Trash2 className="size-4 text-danger" /><span className="sr-only sm:not-sr-only">Delete</span></Button>}
         </div>
       </div>
 
@@ -222,6 +224,7 @@ export function ItemPage() {
         <p className="text-sm text-muted">The lock is released and the baselines saved during this check-out are discarded (moved to the vault's .trash folder).</p>
         <div className="flex justify-end gap-2"><Button onClick={() => setDialog(null)}>Keep working</Button><Button variant="danger" onClick={() => { setDialog(null); act(() => post(`items/${itemId}/cancel-checkout`), "Check-out cancelled"); }}>Cancel check-out</Button></div>
       </Dialog>
+      <DeleteDialog open={dialog === "delete"} onClose={() => setDialog(null)} d={d} />
       <Dialog open={dialog === "unlock"} onClose={() => setDialog(null)} title="Force unlock">
         <p className="text-sm text-muted">{d.lock?.user} has this item checked out. Force unlock is recorded in the audit log.</p>
         <div className="flex justify-end gap-2">
@@ -552,6 +555,48 @@ function RenameDialog({ open, onClose, d, onDone }: { open: boolean; onClose: ()
         <ErrorText error={err} />
         <div className="flex justify-end gap-2"><Button type="button" onClick={onClose}>Cancel</Button><Button variant="primary">Save</Button></div>
       </form>
+    </Dialog>
+  );
+}
+
+function DeleteDialog({ open, onClose, d }: { open: boolean; onClose: () => void; d: ItemDetail }) {
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const close = () => { setConfirm(""); setErr(null); onClose(); };
+  const ok = confirm.trim().toUpperCase() === d.item.number.toUpperCase();
+  return (
+    <Dialog open={open} onClose={close} title={`Delete ${d.item.number}?`}>
+      <div className="space-y-2 text-sm">
+        <p>This removes <b className="mono">{d.item.number}</b> {d.item.description} and all its revisions from the PDM. Use it for mistakes, such as test parts or a wrong import.</p>
+        <ul className="list-disc space-y-1 pl-5 text-muted">
+          <li>Its files are moved to the vault's <span className="mono">.trash</span> folder, not erased.</li>
+          <li>Its share links stop working and it leaves its catalogs and projects. The audit log keeps its history.</li>
+          <li>Its number is not reused.</li>
+          <li>It can't be deleted while it's checked out or used by an assembly.</li>
+        </ul>
+        <p className="text-muted">To retire a real part instead, <b>archive</b> it: move it to <b>Obsolete</b> (or another state marked "Hide from lists").</p>
+      </div>
+      <Field label={`Type ${d.item.number} to confirm`}>
+        <Input value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder={d.item.number} autoFocus />
+      </Field>
+      <ErrorText error={err} />
+      <div className="flex justify-end gap-2">
+        <Button onClick={close}>Keep it</Button>
+        <Button variant="danger" busy={busy} disabled={!ok} onClick={async () => {
+          setBusy(true); setErr(null);
+          try {
+            await api("DELETE", `items/${d.item.id}`, { confirm });
+            toast(`${d.item.number} deleted`);
+            qc.invalidateQueries({ queryKey: ["items"] });
+            qc.removeQueries({ queryKey: ["item", d.item.id] });
+            close();
+            nav({ to: "/v/$vaultId", params: { vaultId: d.vault.id } });
+          } catch (e) { setErr(e); } finally { setBusy(false); }
+        }}><Trash2 className="size-4" />Delete for good</Button>
+      </div>
     </Dialog>
   );
 }

@@ -37,6 +37,7 @@ export const stateSchema = z.object({
   allowedRoles: z.array(z.enum(ROLES)).min(1),
   transitionsTo: z.array(z.string()), // state names
   isImport: z.boolean().default(false), // the state given to items imported from Fusion 360
+  hidden: z.boolean().default(false), // archived: items in this state are left out of lists and search
 });
 export const lifecycleSchema = z.object({ states: z.array(stateSchema).min(1) });
 

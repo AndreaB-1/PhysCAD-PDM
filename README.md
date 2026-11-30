@@ -6,6 +6,7 @@ A self-hosted PDM for **PhysCAD**: one Docker stack (app + worker + Postgres) th
 - **Check-out / check-in with locks:** one person edits an item at a time. Saves while checked out become *work in progress* baselines (`01.004`); check-in needs a comment.
 - **Revisions and baselines:** `01.001`, `01.002`… (or `A.1`). Released revisions are frozen; **Revise** starts `02`.
 - **Configurable lifecycle per vault:** default *In work → Prototype → Released → Obsolete*. Each state has its colour, whether it freezes, who may set it, and allowed transitions.
+- **Archive and delete:** items in a state marked *Hide from lists* (Obsolete by default) are archived: left out of lists and search, back with *Show archived*. Vault admins can delete mistakes for good (not while checked out or used by an assembly); the files go to `<vault>/.trash` and the number isn't reused.
 - **Assemblies:** linked parts are read from the `.physcad` file and pinned to exact baselines. **Contains** shows "newer / released available"; **Where used** is recursive; **pack and go** zips the whole tree.
 - **Browser:** grid/table lists, search, a 3D viewer (sections, measure, part visibility), downloads, and **share links** for externals (expiry, password, download limit, revocable).
 - **Security:** argon2id passwords, mandatory **TOTP 2FA** with recovery codes, CSRF-protected cookie sessions, per-vault roles (admin / editor / viewer), personal access tokens, device-code sign-in for the desktop agent, and an **audit log** of everything.
