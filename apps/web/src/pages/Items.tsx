@@ -32,7 +32,7 @@ export function ItemsGrid({ items, view, meId }: { items: ListItem[]; view: "gri
               <td className="p-2"><span className="flex items-center gap-1.5">{i.type === "assembly" ? <Boxes className="size-3.5 text-muted" /> : <Box className="size-3.5 text-muted" />}{i.description}</span></td>
               <td className="p-2 mono">{i.rev}</td>
               <td className="p-2"><StateChip state={{ name: i.stateName, color: i.stateColor }} /></td>
-              <td className="p-2 mono text-xs">{i.latestLabel ?? "—"}{i.latestStatus === "wip" && <span className="ml-1 text-amber-500">WIP</span>}</td>
+              <td className="p-2 mono text-xs">{i.latestLabel ?? "—"}{i.latestStatus === "wip" && i.lockUserId && <span className="ml-1 text-amber-500">WIP</span>}</td>
               <td className="p-2">{i.lockUser && <LockChip user={i.lockUser} since={i.lockSince} mine={i.lockUserId === meId} />}</td>
               <td className="p-2 text-xs text-muted">{fmtAgo(i.updatedAt)}</td>
             </tr>
