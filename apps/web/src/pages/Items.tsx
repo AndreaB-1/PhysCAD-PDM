@@ -10,7 +10,7 @@ import { toast } from "../toast";
 export type ListItem = {
   id: string; number: string; description: string; type: "part" | "assembly"; updatedAt: string; vaultId: string;
   lockUserId: string | null; lockUser: string | null; lockSince: string | null; rev: string; frozen: boolean;
-  stateName: string; stateColor: string; currentLabel: string | null; latestLabel: string | null; latestStatus: string | null; thumbId: string | null;
+  stateName: string; stateColor: string; archived?: boolean; currentLabel: string | null; latestLabel: string | null; latestStatus: string | null; thumbId: string | null;
 };
 
 export function LockChip({ user, since, mine }: { user: string; since?: string | null; mine?: boolean }) {
@@ -26,7 +26,7 @@ export function ItemsGrid({ items, view, meId }: { items: ListItem[]; view: "gri
         </thead>
         <tbody>
           {items.map((i) => (
-            <tr key={i.id} className="border-b border-line last:border-0 hover:bg-panel2">
+            <tr key={i.id} className={cx("border-b border-line last:border-0 hover:bg-panel2", i.archived && "opacity-60")}>
               <td className="p-1.5"><Link to="/items/$itemId" params={{ itemId: i.id }}><Thumb fileId={i.thumbId} className="h-10 w-12 rounded" /></Link></td>
               <td className="p-2 mono font-medium"><Link to="/items/$itemId" params={{ itemId: i.id }} className="hover:text-accent">{i.number}</Link></td>
               <td className="p-2"><span className="flex items-center gap-1.5">{i.type === "assembly" ? <Boxes className="size-3.5 text-muted" /> : <Box className="size-3.5 text-muted" />}{i.description}</span></td>
@@ -44,7 +44,7 @@ export function ItemsGrid({ items, view, meId }: { items: ListItem[]; view: "gri
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] sm:gap-4">
       {items.map((i) => (
-        <Link key={i.id} to="/items/$itemId" params={{ itemId: i.id }} className="group overflow-hidden rounded-lg border border-line bg-panel transition hover:border-accent/60 hover:shadow-md">
+        <Link key={i.id} to="/items/$itemId" params={{ itemId: i.id }} className={cx("group overflow-hidden rounded-lg border border-line bg-panel transition hover:border-accent/60 hover:shadow-md", i.archived && "opacity-60")}>
           <div className="relative">
             <Thumb fileId={i.thumbId} className="aspect-[4/3] w-full" />
             <div className="absolute top-2 left-2 rounded-full bg-panel"><StateChip state={{ name: i.stateName, color: i.stateColor }} /></div>
@@ -99,12 +99,14 @@ export function ItemsPage() {
   const [state, setState] = useState("");
   const [type, setType] = useState("");
   const [sort, setSort] = useState("-updated");
+  const [showArchived, setShowArchived] = useState(false);
   const [view, setView] = useState<"grid" | "table">(() => { try { return (localStorage.getItem("view") as "grid") || "grid"; } catch { return "grid"; } });
   const [creating, setCreating] = useState(false);
   try { localStorage.setItem("vault", vaultId); } catch { /* */ }
   const vault = useQuery({ queryKey: ["vault", vaultId], queryFn: () => get(`vaults/${vaultId}`) });
   const params = new URLSearchParams({ q, state, type, sort: search.filter === "recent" ? "-updated" : sort, limit: "120" });
   if (search.filter === "released") params.set("released", "1");
+  if (showArchived) params.set("archived", "1");
   if (search.filter === "locked") params.set("locked", "1");
   const list = useQuery({ queryKey: ["items", vaultId, params.toString()], queryFn: () => get<{ total: number; items: ListItem[] }>(`vaults/${vaultId}/items?${params}`), placeholderData: (p) => p });
   const title = { recent: "Recent", released: "Released", locked: "Checked out" }[search.filter ?? ""] ?? "All items";
@@ -125,6 +127,7 @@ export function ItemsPage() {
         {search.filter !== "recent" && <Select value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="-updated">Recently changed</option><option value="number">Number ↑</option><option value="-number">Number ↓</option><option value="description">Description</option><option value="state">State</option>
         </Select>}
+        <label className="flex items-center gap-1.5 text-sm text-muted" title="Show items in archived states (e.g. Obsolete)"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />Show archived</label>
         <div className="ml-auto flex rounded-md border border-line">
           <button onClick={() => setV("grid")} className={cx("p-2", view === "grid" ? "bg-panel2 text-fg" : "text-muted")}><LayoutGrid className="size-4" /></button>
           <button onClick={() => setV("table")} className={cx("p-2", view === "table" ? "bg-panel2 text-fg" : "text-muted")}><Rows3 className="size-4" /></button>

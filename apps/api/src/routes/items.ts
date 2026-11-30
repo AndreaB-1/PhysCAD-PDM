@@ -11,7 +11,7 @@ import { requireUser, requireVaultRole, vaultRole } from "../lib/auth";
 import { badRequest, notFound } from "../lib/errors";
 import { logAudit } from "../lib/audit";
 import {
-  addBaseline, attachFile, cancelCheckout, changeState, checkin, checkout, createItem, getItem, getVault, itemDetail,
+  addBaseline, attachFile, cancelCheckout, changeState, checkin, checkout, createItem, deleteItem, getItem, getVault, itemDetail,
   normalizeDescription, revise, rootOf, writeItemRecord,
 } from "../lib/pdm";
 import { cleanup, readMultipart } from "../lib/upload";
@@ -22,7 +22,7 @@ const agentOpts = z.object({ machine: z.string().max(100).optional(), workspaceP
 export const LIST_SQL = (where: ReturnType<typeof sql>, order: ReturnType<typeof sql>, limit: number, offset: number) => sql`
   select i.id, i.number, i.description, i.type, i.updated_at as "updatedAt", i.vault_id as "vaultId",
          l.user_id as "lockUserId", lu.name as "lockUser", l.created_at as "lockSince",
-         r.rev, r.frozen, s.name as "stateName", s.color as "stateColor", s.is_release as "stateIsRelease",
+         r.rev, r.frozen, s.name as "stateName", s.color as "stateColor", s.is_release as "stateIsRelease", s.hidden as "archived",
          cb.label as "currentLabel", lb.label as "latestLabel", lb.status as "latestStatus",
          (select f.id from files f where f.kind = 'png' and f.baseline_id = coalesce(lb.id, cb.id) limit 1) as "thumbId",
          (select f.id from files f where f.kind = 'png' and f.baseline_id = cb.id limit 1) as "thumbCurrentId",
@@ -106,6 +106,8 @@ export async function itemRoutes(app: FastifyInstance, ctx: Ctx) {
         select 1 from baselines b join revisions r3 on r3.id = b.revision_id where r3.item_id = i.id and b.comment ilike ${like}))`);
     }
     if (q.state) conds.push(sql`s.id = ${q.state}`);
+    // Archived items (latest revision in a hidden state) only when asked for, or when filtering by that state.
+    else if (q.archived !== "1") conds.push(sql`coalesce(s.hidden, false) = false`);
     if (q.type === "part" || q.type === "assembly") conds.push(sql`i.type = ${q.type}`);
     if (q.locked === "1") conds.push(sql`l.item_id is not null`);
     if (q.mine === "1") conds.push(sql`l.user_id = ${user.id}`);
@@ -132,9 +134,15 @@ export async function itemRoutes(app: FastifyInstance, ctx: Ctx) {
     const q = (req.query.q ?? "").trim();
     if (!q) return [];
     const like = `%${q.replace(/[%_\\]/g, (m) => "\\" + m)}%`;
+    // Archived items only turn up when their exact number is typed.
     const rows = await ctx.db.select({ id: items.id, number: items.number, description: items.description, vaultId: items.vaultId, vaultName: vaults.name })
       .from(items).innerJoin(vaults, eq(vaults.id, items.vaultId))
-      .where(sql`${items.number} ilike ${like} or ${items.description} ilike ${like}`).orderBy(items.number).limit(50);
+      .where(sql`(${items.number} ilike ${like} or ${items.description} ilike ${like})
+        and (upper(${items.number}) = upper(${q}) or not exists (
+          select 1 from revisions r join lifecycle_states s on s.id = r.state_id
+          where r.item_id = ${items.id} and s.hidden
+            and r.rev_index = (select max(r2.rev_index) from revisions r2 where r2.item_id = ${items.id})))`)
+      .orderBy(items.number).limit(50);
     const roles = new Map<string, boolean>();
     const out = [];
     for (const r of rows) {
@@ -175,6 +183,17 @@ export async function itemRoutes(app: FastifyInstance, ctx: Ctx) {
     await logAudit(ctx, req, "item.renamed", { vaultId: item.vaultId, itemId: item.id, details: { from: item.description, to: description } });
     await writeItemRecord(ctx, item.id);
     return { ok: true, description };
+  });
+
+  app.delete<{ Params: { id: string } }>("/items/:id", async (req) => {
+    const { item } = await itemVaultGuard(ctx, req, req.params.id, "admin");
+    const { confirm } = z.object({ confirm: z.string().min(1).max(50) }).parse(req.body ?? {});
+    const r = await deleteItem(ctx, item.id, confirm);
+    await logAudit(ctx, req, "item.deleted", {
+      vaultId: r.vault.id, itemId: item.id,
+      details: { number: r.item.number, description: r.item.description, files: r.files, trash: r.trashedTo },
+    });
+    return { ok: true, number: r.item.number, trashedTo: r.trashedTo };
   });
 
   // ---- workflow

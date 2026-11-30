@@ -22,12 +22,12 @@ export const EXT: Record<string, string> = {
 };
 
 export const DEFAULT_STATES = [
-  { name: "In work", color: "#3b82f6", freezes: false, isRelease: false, isInitial: true, isImport: false, allowedRoles: ["admin", "editor"], to: ["Prototype", "Released", "Obsolete"] },
-  { name: "Prototype", color: "#f59e0b", freezes: true, isRelease: false, isInitial: false, isImport: false, allowedRoles: ["admin", "editor"], to: ["Released", "Obsolete"] },
-  { name: "Released", color: "#22c55e", freezes: true, isRelease: true, isInitial: false, isImport: false, allowedRoles: ["admin", "editor"], to: ["Obsolete"] },
-  { name: "Obsolete", color: "#6b7280", freezes: true, isRelease: false, isInitial: false, isImport: false, allowedRoles: ["admin"], to: [] },
+  { name: "In work", color: "#3b82f6", freezes: false, isRelease: false, isInitial: true, isImport: false, hidden: false, allowedRoles: ["admin", "editor"], to: ["Prototype", "Released", "Obsolete"] },
+  { name: "Prototype", color: "#f59e0b", freezes: true, isRelease: false, isInitial: false, isImport: false, hidden: false, allowedRoles: ["admin", "editor"], to: ["Released", "Obsolete"] },
+  { name: "Released", color: "#22c55e", freezes: true, isRelease: true, isInitial: false, isImport: false, hidden: false, allowedRoles: ["admin", "editor"], to: ["Obsolete"] },
+  { name: "Obsolete", color: "#6b7280", freezes: true, isRelease: false, isInitial: false, isImport: false, hidden: true, allowedRoles: ["admin"], to: [] },
   // Items imported from Fusion 360 start here. "Revise" starts an In work revision to rebuild them in PhysCAD.
-  { name: "Fusion 360", color: "#14b8a6", freezes: true, isRelease: false, isInitial: false, isImport: true, allowedRoles: ["admin", "editor"], to: ["Released", "Obsolete"] },
+  { name: "Fusion 360", color: "#14b8a6", freezes: true, isRelease: false, isInitial: false, isImport: true, hidden: false, allowedRoles: ["admin", "editor"], to: ["Released", "Obsolete"] },
 ] as const;
 
 export function rootOf(ctx: Ctx, v: Vault) {
@@ -48,7 +48,7 @@ export async function getItem(db: DB | Tx, id: string) {
 export async function createDefaultStates(db: DB | Tx, vaultId: string) {
   const rows = await db.insert(states).values(DEFAULT_STATES.map((s, i) => ({
     vaultId, name: s.name, color: s.color, sort: i, freezes: s.freezes, isRelease: s.isRelease,
-    isInitial: s.isInitial, isImport: s.isImport, allowedRoles: [...s.allowedRoles], transitionsTo: [],
+    isInitial: s.isInitial, isImport: s.isImport, hidden: s.hidden, allowedRoles: [...s.allowedRoles], transitionsTo: [],
   }))).returning();
   const byName = new Map(rows.map((r) => [r.name, r.id]));
   for (const s of DEFAULT_STATES) {
@@ -456,6 +456,50 @@ export async function importFromFusion(ctx: Ctx, user: User, input: {
   return r;
 }
 
+// ---------------------------------------------------------------- deleting
+
+/**
+ * Delete an item for good (vault admins; for mistakes such as test parts or wrong imports).
+ * Refused while it's checked out or used by any assembly baseline. Its folder goes to <vault>/.trash,
+ * which "rebuild index from disk" ignores; its number is not reused. Share links, catalog entries and
+ * the Fusion link go with it (cascade); the audit log keeps its history.
+ */
+export async function deleteItem(ctx: Ctx, itemId: string, confirmNumber: string) {
+  const r = await ctx.db.transaction(async (tx) => {
+    await tx.execute(sql`select id from items where id = ${itemId} for update`);
+    const item = await getItem(tx, itemId);
+    if (confirmNumber.trim().toUpperCase() !== item.number.toUpperCase()) throw badRequest(`Type ${item.number} to confirm`);
+    const [lock] = await tx.select().from(locks).where(eq(locks.itemId, itemId));
+    if (lock) throw conflict(`${item.number} is checked out: check it in or cancel the check-out first`, "locked");
+    const parents = await tx.execute(sql`
+      select distinct i.number from baseline_uses u
+      join baselines b on b.id = u.baseline_id join revisions r on r.id = b.revision_id join items i on i.id = r.item_id
+      where u.child_item_id = ${itemId} and i.id <> ${itemId} order by 1`) as unknown as Array<{ number: string }>;
+    if (parents.length) {
+      throw conflict(`${item.number} is used by ${parents.map((p) => p.number).join(", ")}: it can't be deleted. Archive it instead (e.g. make it Obsolete).`, "in_use");
+    }
+    const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(files)
+      .innerJoin(baselines, eq(baselines.id, files.baselineId)).innerJoin(revisions, eq(revisions.id, baselines.revisionId))
+      .where(eq(revisions.itemId, itemId)) as [{ n: number }];
+    const v = await getVault(tx, item.vaultId);
+    await tx.delete(items).where(eq(items.id, itemId));
+    return { item, vault: v, files: n };
+  });
+  // Keep the files: move the item's folder to the vault's trash.
+  const root = rootOf(ctx, r.vault);
+  const src = safeJoin(root, r.item.number);
+  let trashedTo: string | null = null;
+  try {
+    const dest = path.join(root, ".trash", `${Date.now()}-${r.item.number}`);
+    await mkdir(path.dirname(dest), { recursive: true });
+    await rename(src, dest);
+    trashedTo = path.relative(root, dest);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.error("deleteItem: moving the folder to the trash failed", r.item.number, e);
+  }
+  return { ...r, trashedTo };
+}
+
 // ---------------------------------------------------------------- reading
 
 export async function itemDetail(db: DB, itemId: string) {
@@ -496,7 +540,7 @@ export async function itemDetail(db: DB, itemId: string) {
 }
 
 export function pickState(s: State) {
-  return { id: s.id, name: s.name, color: s.color, freezes: s.freezes, isRelease: s.isRelease, isInitial: s.isInitial, isImport: s.isImport, allowedRoles: s.allowedRoles, transitionsTo: s.transitionsTo, sort: s.sort };
+  return { id: s.id, name: s.name, color: s.color, freezes: s.freezes, isRelease: s.isRelease, isInitial: s.isInitial, isImport: s.isImport, hidden: s.hidden, allowedRoles: s.allowedRoles, transitionsTo: s.transitionsTo, sort: s.sort };
 }
 
 /** Write <vault>/<NUMBER>/<NUMBER>.json: a human-readable record used by "rebuild index from disk". */

@@ -161,7 +161,7 @@ function CreateVault({ open, onClose }: { open: boolean; onClose: () => void }) 
   );
 }
 
-type St = { id?: string; name: string; color: string; freezes: boolean; isRelease: boolean; isInitial: boolean; isImport?: boolean; allowedRoles: string[]; transitionsTo: string[] };
+type St = { id?: string; name: string; color: string; freezes: boolean; isRelease: boolean; isInitial: boolean; isImport?: boolean; hidden?: boolean; allowedRoles: string[]; transitionsTo: string[] };
 
 export function VaultSettingsPage() {
   const { vaultId } = useParams({ from: "/app/admin/vaults/$vaultId" });
@@ -226,6 +226,7 @@ export function VaultSettingsPage() {
                 <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={s.freezes} onChange={(e) => upd(i, { freezes: e.target.checked })} />Freezes revision</label>
                 <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={s.isRelease} onChange={(e) => upd(i, { isRelease: e.target.checked })} />Counts as released</label>
                 <label className="flex items-center gap-1 text-xs" title="Designs imported from Fusion 360 start in this state. Only one state can have it."><input type="checkbox" checked={!!s.isImport} onChange={(e) => upd(i, { isImport: e.target.checked })} />Fusion imports</label>
+                <label className="flex items-center gap-1 text-xs" title="Archived: items whose latest revision is in this state are left out of lists and search (Show archived brings them back)."><input type="checkbox" checked={!!s.hidden} onChange={(e) => upd(i, { hidden: e.target.checked })} />Hide from lists</label>
                 <button className="ml-auto text-muted hover:text-danger" onClick={() => setStates(states.filter((_, j) => j !== i).map((x) => ({ ...x, transitionsTo: x.transitionsTo.filter((t) => t !== s.name) })))}><Trash2 className="size-4" /></button>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 pl-6 text-xs">

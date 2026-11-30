@@ -91,6 +91,8 @@ export const states = pgTable("lifecycle_states", {
   archived: boolean("archived").notNull().default(false),
   /** The state given to items imported from Fusion 360 (at most one per vault). */
   isImport: boolean("is_import").notNull().default(false),
+  /** Items whose latest revision is in this state are archived: left out of lists and search unless asked for. */
+  hidden: boolean("hidden").notNull().default(false),
 });
 
 export const items = pgTable("items", {
