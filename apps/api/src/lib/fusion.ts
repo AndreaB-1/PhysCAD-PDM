@@ -248,6 +248,14 @@ export async function designDetail(ctx: Ctx, projectId: string, itemId: string) 
   return { entry, parentId, versions };
 }
 
+/** What Autodesk returns for a design and its versions, unchanged (for administrators diagnosing missing fields). */
+export async function rawDesign(ctx: Ctx, projectId: string, itemId: string) {
+  return {
+    item: await apsJson(ctx, `/data/v1/projects/${seg(projectId)}/items/${seg(itemId)}`),
+    versions: await apsJson(ctx, `/data/v1/projects/${seg(projectId)}/items/${seg(itemId)}/versions?page[limit]=3`),
+  };
+}
+
 /** The PNG preview Autodesk keeps for a version, or null when there isn't one. */
 export async function versionThumbnail(ctx: Ctx, projectId: string, versionId: string): Promise<Buffer | null> {
   let href: string | null = null;

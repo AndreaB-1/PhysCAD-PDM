@@ -294,6 +294,7 @@ export function DesignDialog({ place, itemId, title, onClose, startImport, canIm
   const d = useQuery({ queryKey: ["fusion", "design", place.projectId, itemId], queryFn: () => get<Detail>(`fusion/projects/${enc(place.projectId)}/items/${enc(itemId)}`) });
   const [importing, setImporting] = useState(!!startImport);
   const nav = useNavigate();
+  const isAdmin = !!useMe().data?.user?.isAdmin;
   const x = d.data;
   const link = x?.link;
   const update = !!link && link.visible && link.updatable;
@@ -326,6 +327,11 @@ export function DesignDialog({ place, itemId, title, onClose, startImport, canIm
                 {canImport && !blocked && !noneLeft && <Button variant="primary" onClick={() => setImporting(true)}><Upload className="size-4" />{update ? "Update from Fusion" : "Import into the PDM"}</Button>}
                 {noneLeft && <span className="self-center text-xs text-muted">Every version is imported.</span>}
               </div>
+              {isAdmin && (
+                <a href={`/api/fusion/raw?project=${enc(place.projectId)}&item=${enc(itemId)}`} target="_blank" rel="noreferrer" className="inline-block text-xs text-muted hover:text-fg">
+                  {x.webUrl ? "Raw Autodesk data" : "No web link from Autodesk: show the raw Autodesk data"}
+                </a>
+              )}
             </div>
           </div>
           <div>

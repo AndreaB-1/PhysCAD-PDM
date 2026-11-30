@@ -14,7 +14,7 @@ import { getItem, getVault, importFromFusion, rootOf, type IncomingFile } from "
 import { cleanup, readMultipart } from "../lib/upload";
 import {
   authorizeUrl, callbackUrl, connectFusion, designDetail, disconnectFusion, folderContents, fusionConfigured, fusionConnection,
-  listHubs, listProjects, versionThumbnail, type FusionEntry,
+  listHubs, listProjects, rawDesign, versionThumbnail, type FusionEntry,
 } from "../lib/fusion";
 
 /** How a Fusion design relates to the PDM, as shown next to it in the Fusion 360 browser. */
@@ -147,6 +147,14 @@ export async function fusionRoutes(app: FastifyInstance, ctx: Ctx) {
     const d = await designDetail(ctx, req.params.projectId, req.params.itemId);
     const [entry] = await withLinks(ctx, u, [d.entry]);
     return { ...entry!, parentId: d.parentId, versions: d.versions };
+  });
+
+  // Administrators: Autodesk's raw answer for one design, to see which fields it sends.
+  app.get<{ Querystring: { project?: string; item?: string } }>("/fusion/raw", async (req) => {
+    requireAdmin(req);
+    const { project, item } = req.query;
+    if (!project || !item) throw badRequest("project and item are required");
+    return rawDesign(ctx, project, item);
   });
 
   app.get<{ Querystring: { project?: string; version?: string } }>("/fusion/thumbnail", async (req, reply) => {

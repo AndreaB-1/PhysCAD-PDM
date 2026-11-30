@@ -5,7 +5,7 @@ import {
   ArrowUpCircle, Box, Boxes, ChevronDown, ChevronRight, Download, ExternalLink, FileUp, GitBranch, Image as ImageIcon,
   Link2, Lock, LockOpen, Pencil, RotateCcw, Share2, ShieldAlert, Undo2, Rotate3d,
 } from "lucide-react";
-import { SHAREABLE_KINDS } from "@plm/shared";
+import { SHAREABLE_KINDS, revLabel, type RevScheme } from "@plm/shared";
 import { fileUrl, fmtAgo, fmtDate, fmtSize, get, patch, post } from "../api";
 import { Button, Card, Chip, Dialog, Empty, ErrorText, Field, Input, Select, Spinner, StateChip, Tabs, Textarea, Thumb, cx } from "../components/ui";
 import { LockChip } from "./Items";
@@ -79,6 +79,9 @@ export function ItemPage() {
   const converting = !!selected && awaitingGlb(selected);
   // Show the 3D model by default when there is one (or one is on its way); otherwise the picture.
   const view = viewChoice ?? (glb || converting || !png ? "3d" : "picture");
+  const hasNative = all.some((b) => b.files.some((f) => f.kind === "native"));
+  const checkoutLink = `plmlite://checkout?server=${encodeURIComponent(location.origin)}&item=${d.item.id}`;
+  const nextRev = revLabel(d.revisions.length, d.vault.revScheme as RevScheme);
   const openLink = `plmlite://open?server=${encodeURIComponent(location.origin)}&item=${d.item.id}${selected ? `&baseline=${selected.id}` : ""}`;
 
   return (
@@ -113,8 +116,10 @@ export function ItemPage() {
             <Button onClick={() => setDialog("cancel")}><Undo2 className="size-4" />Cancel check-out</Button>
           </>}
           {d.lock && !mine && d.role === "admin" && <Button onClick={() => setDialog("unlock")}><ShieldAlert className="size-4" />Force unlock</Button>}
-          {/* Items imported from Fusion have only a STEP until someone revises them into PhysCAD. */}
-          {(!latestRev.frozen || all.some((b) => b.files.some((f) => f.kind === "native"))) && <a href={openLink}><Button title="Needs the PLM Lite desktop agent"><ExternalLink className="size-4" />Open in PhysCAD</Button></a>}
+          {hasNative || !latestRev.frozen
+            ? <a href={openLink}><Button title="Needs the PLM Lite desktop agent"><ExternalLink className="size-4" />Open in PhysCAD</Button></a>
+            // Only a STEP (e.g. imported from Fusion 360): the agent revises the item and starts a PhysCAD document from that STEP.
+            : canEdit && !d.lock && <a href={checkoutLink}><Button title={`Starts revision ${nextRev} (checked out to you) and opens it in PhysCAD, starting from this STEP. Needs the PLM Lite desktop agent.`}><ExternalLink className="size-4" />Open in PhysCAD (new revision)</Button></a>}
           <div className="relative">
             <Button onClick={() => setDl(!dl)} onBlur={() => setTimeout(() => setDl(false), 200)} disabled={!selected}><Download className="size-4" />Download<ChevronDown className="size-3.5" /></Button>
             {dl && selected && (

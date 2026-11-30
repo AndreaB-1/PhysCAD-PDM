@@ -184,6 +184,12 @@ describe("Fusion 360", () => {
     expect(entries[1]).toMatchObject({ id: DESIGN, version: 2, versionId: ver(2), modifiedBy: "Designer", link: null, webUrl: "https://myteam.autodesk360.com/g/data/bracket" });
   });
 
+  it("shows administrators Autodesk's raw answer for a design", async () => {
+    const raw = await a.json("GET", `/api/fusion/raw?project=${PROJECT}&item=${encodeURIComponent(DESIGN)}`);
+    expect(raw.item.data.id).toBe(DESIGN);
+    expect(raw.versions.data[0].attributes.versionNumber).toBe(2);
+  });
+
   it("serves and caches a design's preview", async () => {
     const before = aps.calls.length;
     const r = await a.req("GET", `/api/fusion/thumbnail?project=${PROJECT}&version=${encodeURIComponent(ver(2))}`);
@@ -330,6 +336,7 @@ describe("Fusion 360", () => {
     const r = await as(v);
     expect(r.statusCode).toBe(403);
     expect((await v.req("GET", "/api/fusion/connect")).statusCode).toBe(403);
+    expect((await v.req("GET", `/api/fusion/raw?project=${PROJECT}&item=${encodeURIComponent(DESIGN)}`)).statusCode).toBe(403);
     expect((await v.req("POST", "/api/fusion/disconnect", {})).statusCode).toBe(403);
     expect((await v.json("GET", "/api/fusion/status")).callbackUrl).toBeNull();
   });

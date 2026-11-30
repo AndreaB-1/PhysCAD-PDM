@@ -52,7 +52,7 @@ The **Fusion 360** page lists the designs of one connected Autodesk account. The
 2. In Fusion, open the design and use **File → Export…**, type **STEP Files**.
 3. Drop the `.step` file into the dialog, pick the vault, description, catalogs and projects, and import.
 
-The design becomes a new part (next free number) in the vault's **Fusion 360** lifecycle state, with Autodesk's preview as its picture and the 3D view built from the STEP. When the design changes in Fusion, **Update from Fusion** (on the Fusion page or the item page) adds the new version as the next baseline, as long as the item is still in the Fusion 360 state. From there it can be **Released** or made **Obsolete**, or **Revise** starts an *In work* revision to rebuild it in PhysCAD. Each vault's lifecycle settings mark which state is used for imports (**Fusion imports**).
+The design becomes a new part (next free number) in the vault's **Fusion 360** lifecycle state, with Autodesk's preview as its picture and the 3D view built from the STEP. When the design changes in Fusion, **Update from Fusion** (on the Fusion page or the item page) adds the new version as the next baseline, as long as the item is still in the Fusion 360 state. From there it can be **Released** or made **Obsolete**, or rebuilt in PhysCAD: **Open in PhysCAD (new revision)** on the item page has the desktop agent start the next revision, checked out to you, and create its PhysCAD document from the imported STEP (if PhysCAD offers no STEP import command, the STEP is left in your workspace to drag in). Each vault's lifecycle settings mark which state is used for imports (**Fusion imports**).
 
 **Setting it up** (once, about five minutes):
 

@@ -106,6 +106,34 @@ public class IntegrationTests(ITestOutputHelper log)
         File.WriteAllText(Path.Combine(agent.Workspace.RequestsDir, "r1.json"), "{\"action\":\"checkin\",\"file\":\"IT0002_01.002.physcad\",\"comment\":\"From the plugin\"}");
         await Until(async () => (await agent.Api!.Item(asm.ItemId)).Lock is null, "checked in from a plugin request");
         lock (notices) Assert.DoesNotContain(notices, n => n.StartsWith("Error"));
+
+        // 9. An item imported from Fusion 360 (a STEP, no PhysCAD file): the checkout link starts revision 02
+        //    and creates the PhysCAD document from that STEP; its first save is uploaded.
+        var fusion = JsonNode.Parse(await http.GetStringAsync($"{Control}/fusion-item"))!;
+        var fusionId = (string)fusion["itemId"]!;
+        await agent.HandleUrl($"plmlite://checkout?server={Uri.EscapeDataString(Server)}&item={fusionId}");
+        d = await agent.Api!.Item(fusionId);
+        Assert.Equal("02", d.Revisions[0].Rev);
+        Assert.Equal(cfg.UserId, d.Lock!.UserId);
+        var imported = Assert.Single(fake.Imported);
+        Assert.Equal($"{(string)fusion["number"]!} 01.001 source.step", Path.GetFileName(imported));
+        var fusionPath = agent.Workspace.ByItem(fusionId)!.Path;
+        Assert.Equal($"{(string)fusion["number"]!}_02.001.physcad", Path.GetFileName(fusionPath));
+        Assert.True(PhysCad.SamePath(fake.ActiveFile!, fusionPath));
+        Assert.Contains("\"import\"", File.ReadAllText(fusionPath));
+        await Until(() => agent.Workspace.ByItem(fusionId)?.LastBaselineLabel == "02.001", "first PhysCAD save of the Fusion item uploaded");
+        d = await agent.Api!.Item(fusionId);
+        Assert.Contains(d.Latest!.Files, f => f.Kind == "native");
+        lock (notices) Assert.Contains(notices, n => n.Contains("started from the geometry of 01.001"));
+
+        // 10. Without a STEP import command in PhysCAD, the STEP is left in the workspace with a warning.
+        fake.HasStepImport = false;
+        var fusion2 = JsonNode.Parse(await http.GetStringAsync($"{Control}/fusion-item"))!;
+        await agent.CheckoutAndOpen((string)fusion2["itemId"]!);
+        Assert.Single(fake.Imported);
+        Assert.True(File.Exists(Path.Combine(cfg.Workspace!, $"{(string)fusion2["number"]!} 01.001 source.step")));
+        lock (notices) Assert.Contains(notices, n => n.StartsWith("Warning") && n.Contains("Drag"));
+        lock (notices) Assert.DoesNotContain(notices, n => n.StartsWith("Error"));
     }
 
     static bool IsReadOnly(string path) => OperatingSystem.IsWindows()

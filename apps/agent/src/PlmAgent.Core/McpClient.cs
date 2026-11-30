@@ -64,6 +64,29 @@ public sealed class McpClient : IDisposable
         finally { gate.Release(); }
     }
 
+    /// <summary>The tools PhysCAD offers (MCP tools/list): each with name, description and inputSchema.</summary>
+    public async Task<List<JsonObject>> ListTools()
+    {
+        await gate.WaitAsync();
+        try
+        {
+            await EnsureInitializedLocked();
+            var tools = new List<JsonObject>();
+            string? cursor = null;
+            for (var page = 0; page < 20; page++)
+            {
+                var p = new JsonObject();
+                if (cursor is not null) p["cursor"] = cursor;
+                var result = await Request("tools/list", p);
+                tools.AddRange((result?["tools"] as JsonArray ?? new JsonArray()).OfType<JsonObject>().Select(t => (JsonObject)t.DeepClone()));
+                cursor = (string?)result?["nextCursor"];
+                if (string.IsNullOrEmpty(cursor)) break;
+            }
+            return tools;
+        }
+        finally { gate.Release(); }
+    }
+
     async Task EnsureInitialized()
     {
         await gate.WaitAsync();
@@ -220,6 +243,54 @@ public sealed class PhysCad(McpClient mcp)
         await Mcp.Call("document_new", new Dictionary<string, object?>());
         try { await Mcp.Call("document_rename", new Dictionary<string, object?> { ["name"] = documentName }); } catch { /* optional */ }
         await Mcp.Call("document_saveAs", new Dictionary<string, object?> { ["path"] = path });
+    }
+
+    public Task Save(string path) => Mcp.Call("document_save", new Dictionary<string, object?> { ["path"] = path });
+
+    // Tool names PhysCAD might use for "import a STEP file into the active document", most likely first.
+    static readonly string[] StepImportTools = ["file_import", "file_importStep", "document_import", "document_importStep", "import_file", "import_step"];
+
+    /// <summary>
+    /// Pick PhysCAD's tool for importing a STEP file into the active document, from its tools/list.
+    /// Returns the tool and the name of its file argument, or null when there's none.
+    /// </summary>
+    public static (string Tool, string PathArg, bool WantsFormat)? FindStepImport(IEnumerable<JsonObject> tools)
+    {
+        var list = tools.ToList();
+        static string? PathArg(JsonObject t)
+        {
+            var props = t["inputSchema"]?["properties"] as JsonObject;
+            if (props is null) return "path";
+            foreach (var name in new[] { "path", "file", "filePath", "filename", "fileName" })
+                if (props.ContainsKey(name)) return name;
+            return null;
+        }
+        static bool Format(JsonObject t) => (t["inputSchema"]?["properties"] as JsonObject)?.ContainsKey("format") == true;
+        foreach (var name in StepImportTools)
+        {
+            var t = list.FirstOrDefault(x => (string?)x["name"] == name);
+            if (t is not null && PathArg(t) is { } arg) return (name, arg, Format(t));
+        }
+        // Otherwise any "import" tool that says it reads STEP and takes a file.
+        foreach (var t in list)
+        {
+            var name = (string?)t["name"] ?? "";
+            var text = name + " " + (string?)t["description"];
+            if (name.Contains("import", StringComparison.OrdinalIgnoreCase) && text.Contains("step", StringComparison.OrdinalIgnoreCase) && PathArg(t) is { } arg)
+                return (name, arg, Format(t));
+        }
+        return null;
+    }
+
+    /// <summary>Import a STEP file into the active document. Returns the tool used, or null if PhysCAD offers none.</summary>
+    public async Task<string?> ImportStep(string stepPath)
+    {
+        var found = FindStepImport(await Mcp.ListTools());
+        if (found is not { } f) return null;
+        var args = new Dictionary<string, object?> { [f.PathArg] = stepPath };
+        if (f.WantsFormat) args["format"] = "step";
+        await Mcp.Call(f.Tool, args);
+        return f.Tool;
     }
 
     /// <summary>Export STEP, GLB and a picture of the active document into <paramref name="folder"/>. Missing exports are skipped (and logged).</summary>
