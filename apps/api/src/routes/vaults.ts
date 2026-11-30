@@ -83,13 +83,14 @@ export async function vaultRoutes(app: FastifyInstance, ctx: Ctx) {
     const names = input.map((s) => s.name.trim());
     if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) throw badRequest("State names must be unique");
     if (input.filter((s) => s.isInitial).length !== 1) throw badRequest("Exactly one state must be the initial state");
+    if (input.filter((s) => s.isImport).length > 1) throw badRequest("Only one state can be the state for Fusion 360 imports");
     for (const s of input) for (const t of s.transitionsTo) if (!names.includes(t)) throw badRequest(`Unknown transition target ${t}`);
     const vaultId = req.params.id;
     await ctx.db.transaction(async (tx) => {
       const existing = await tx.select().from(states).where(eq(states.vaultId, vaultId));
       const ids = new Map<string, string>();
       for (const [i, s] of input.entries()) {
-        const values = { name: s.name.trim(), color: s.color, sort: i, freezes: s.freezes, isRelease: s.isRelease, isInitial: s.isInitial, allowedRoles: s.allowedRoles, archived: false };
+        const values = { name: s.name.trim(), color: s.color, sort: i, freezes: s.freezes, isRelease: s.isRelease, isInitial: s.isInitial, isImport: s.isImport, allowedRoles: s.allowedRoles, archived: false };
         const match = existing.find((e) => e.id === s.id);
         if (match) { await tx.update(states).set(values).where(eq(states.id, match.id)); ids.set(values.name, match.id); }
         else { const [n] = await tx.insert(states).values({ ...values, vaultId, transitionsTo: [] }).returning(); ids.set(values.name, n!.id); }
@@ -103,7 +104,7 @@ export async function vaultRoutes(app: FastifyInstance, ctx: Ctx) {
         const used = await tx.select({ id: revisions.stateId }).from(revisions).where(inArray(revisions.stateId, gone));
         const usedIds = new Set(used.map((u) => u.id));
         for (const g of gone) {
-          if (usedIds.has(g)) await tx.update(states).set({ archived: true, isInitial: false, transitionsTo: [] }).where(eq(states.id, g));
+          if (usedIds.has(g)) await tx.update(states).set({ archived: true, isInitial: false, isImport: false, transitionsTo: [] }).where(eq(states.id, g));
           else await tx.delete(states).where(eq(states.id, g));
         }
       }

@@ -10,6 +10,7 @@ import { fileUrl, fmtAgo, fmtDate, fmtSize, get, patch, post } from "../api";
 import { Button, Card, Chip, Dialog, Empty, ErrorText, Field, Input, Select, Spinner, StateChip, Tabs, Textarea, Thumb, cx } from "../components/ui";
 import { LockChip } from "./Items";
 import { ItemCollections } from "./Collections";
+import { ItemFusionPanel } from "./Fusion";
 import { useMe } from "../session";
 import { toast, toastError } from "../toast";
 
@@ -101,6 +102,7 @@ export function ItemPage() {
             {d.lock && <span className="text-xs text-muted">checked out {fmtAgo(d.lock.since)}{d.lock.machine ? ` on ${d.lock.machine}` : ""}</span>}
           </div>
           <div className="mt-2"><ItemCollections itemId={itemId} /></div>
+          <ItemFusionPanel itemId={itemId} canEdit={canEdit} />
         </div>
         <div className="flex flex-wrap gap-2">
           {canEdit && !d.lock && !latestRev.frozen && <Button variant="primary" busy={busy} onClick={() => act(() => post(`items/${itemId}/checkout`, {}), "Checked out")}><Lock className="size-4" />Check out</Button>}
@@ -111,7 +113,8 @@ export function ItemPage() {
             <Button onClick={() => setDialog("cancel")}><Undo2 className="size-4" />Cancel check-out</Button>
           </>}
           {d.lock && !mine && d.role === "admin" && <Button onClick={() => setDialog("unlock")}><ShieldAlert className="size-4" />Force unlock</Button>}
-          <a href={openLink}><Button title="Needs the PLM Lite desktop agent"><ExternalLink className="size-4" />Open in PhysCAD</Button></a>
+          {/* Items imported from Fusion have only a STEP until someone revises them into PhysCAD. */}
+          {(!latestRev.frozen || all.some((b) => b.files.some((f) => f.kind === "native"))) && <a href={openLink}><Button title="Needs the PLM Lite desktop agent"><ExternalLink className="size-4" />Open in PhysCAD</Button></a>}
           <div className="relative">
             <Button onClick={() => setDl(!dl)} onBlur={() => setTimeout(() => setDl(false), 200)} disabled={!selected}><Download className="size-4" />Download<ChevronDown className="size-3.5" /></Button>
             {dl && selected && (

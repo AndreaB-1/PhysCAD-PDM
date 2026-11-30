@@ -36,6 +36,7 @@ export const stateSchema = z.object({
   isInitial: z.boolean(),
   allowedRoles: z.array(z.enum(ROLES)).min(1),
   transitionsTo: z.array(z.string()), // state names
+  isImport: z.boolean().default(false), // the state given to items imported from Fusion 360
 });
 export const lifecycleSchema = z.object({ states: z.array(stateSchema).min(1) });
 
@@ -57,6 +58,16 @@ export const shareCreateSchema = z.object({
   maxDownloads: z.number().int().min(1).max(100000).nullable().optional(),
   note: z.string().max(200).optional(),
 });
+
+/** One Fusion version brought into the PDM as a baseline. */
+export type FusionImportedVersion = {
+  version: number;
+  versionId: string;
+  baselineId: string;
+  label: string;
+  at: string;
+  by: string;
+};
 
 export type UsesEntry = {
   number: string;

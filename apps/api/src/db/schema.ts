@@ -2,7 +2,7 @@ import {
   pgTable, uuid, text, integer, boolean, timestamp, jsonb, bigserial, bigint, primaryKey, uniqueIndex, index, type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { UsesEntry } from "@plm/shared";
+import type { FusionImportedVersion, UsesEntry } from "@plm/shared";
 
 const id = () => uuid("id").primaryKey().default(sql`gen_random_uuid()`);
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -89,6 +89,8 @@ export const states = pgTable("lifecycle_states", {
   allowedRoles: jsonb("allowed_roles").$type<("admin" | "editor" | "viewer")[]>().notNull(),
   transitionsTo: jsonb("transitions_to").$type<string[]>().notNull().default([]), // state ids
   archived: boolean("archived").notNull().default(false),
+  /** The state given to items imported from Fusion 360 (at most one per vault). */
+  isImport: boolean("is_import").notNull().default(false),
 });
 
 export const items = pgTable("items", {
@@ -246,3 +248,21 @@ export const projectFiles = pgTable("project_files", {
   uploadedBy: text("uploaded_by"),
   createdAt: createdAt(),
 }, (t) => [index("project_files_collection").on(t.collectionId)]);
+
+// ---- Fusion 360: which Autodesk design an item was imported from
+
+export const fusionLinks = pgTable("fusion_links", {
+  itemId: uuid("item_id").primaryKey().references(() => items.id, { onDelete: "cascade" }),
+  hubId: text("hub_id").notNull(),
+  projectId: text("project_id").notNull(),
+  /** The design's Autodesk item id ("lineage"): the same across all its versions. */
+  lineageId: text("lineage_id").notNull().unique(),
+  name: text("name").notNull(),
+  projectName: text("project_name").notNull().default(""),
+  folderPath: text("folder_path").notNull().default(""),
+  webUrl: text("web_url"),
+  lastVersion: integer("last_version").notNull(),
+  versions: jsonb("versions").$type<FusionImportedVersion[]>().notNull().default([]),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

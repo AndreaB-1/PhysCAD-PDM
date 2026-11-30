@@ -161,7 +161,7 @@ function CreateVault({ open, onClose }: { open: boolean; onClose: () => void }) 
   );
 }
 
-type St = { id?: string; name: string; color: string; freezes: boolean; isRelease: boolean; isInitial: boolean; allowedRoles: string[]; transitionsTo: string[] };
+type St = { id?: string; name: string; color: string; freezes: boolean; isRelease: boolean; isInitial: boolean; isImport?: boolean; allowedRoles: string[]; transitionsTo: string[] };
 
 export function VaultSettingsPage() {
   const { vaultId } = useParams({ from: "/app/admin/vaults/$vaultId" });
@@ -180,7 +180,9 @@ export function VaultSettingsPage() {
   }, [v.data]);
   if (!v.data || !f || !states) return <Spinner />;
   const names = states.map((s) => s.name);
-  const upd = (i: number, p: Partial<St>) => setStates(states.map((s, j) => (j === i ? { ...s, ...p } : p.isInitial ? { ...s, isInitial: false } : s)));
+  // Only one initial state and one state for Fusion imports: setting either on a state clears it on the others.
+  const upd = (i: number, p: Partial<St>) => setStates(states.map((s, j) => (j === i ? { ...s, ...p }
+    : { ...s, ...(p.isInitial ? { isInitial: false } : {}), ...(p.isImport ? { isImport: false } : {}) })));
   const move = (i: number, d: number) => { const a = [...states]; const [x] = a.splice(i, 1); a.splice(i + d, 0, x!); setStates(a); };
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -203,7 +205,7 @@ export function VaultSettingsPage() {
 
       <Card className="p-5">
         <div className="mb-3 flex items-center justify-between">
-          <div><h2 className="font-semibold">Lifecycle states</h2><p className="text-xs text-muted">Order, colours, which states freeze a revision, who may set them, and the allowed transitions.</p></div>
+          <div><h2 className="font-semibold">Lifecycle states</h2><p className="text-xs text-muted">Order, colours, which states freeze a revision, who may set them, the allowed transitions, and which state designs imported from Fusion 360 start in.</p></div>
           <Button size="sm" onClick={() => setStates([...states, { name: `State ${states.length + 1}`, color: "#64748b", freezes: false, isRelease: false, isInitial: false, allowedRoles: ["admin", "editor"], transitionsTo: [] }])}><Plus className="size-3.5" />Add state</Button>
         </div>
         <div className="space-y-3">
@@ -223,6 +225,7 @@ export function VaultSettingsPage() {
                 <label className="flex items-center gap-1 text-xs"><input type="radio" checked={s.isInitial} onChange={() => upd(i, { isInitial: true })} />Initial</label>
                 <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={s.freezes} onChange={(e) => upd(i, { freezes: e.target.checked })} />Freezes revision</label>
                 <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={s.isRelease} onChange={(e) => upd(i, { isRelease: e.target.checked })} />Counts as released</label>
+                <label className="flex items-center gap-1 text-xs" title="Designs imported from Fusion 360 start in this state. Only one state can have it."><input type="checkbox" checked={!!s.isImport} onChange={(e) => upd(i, { isImport: e.target.checked })} />Fusion imports</label>
                 <button className="ml-auto text-muted hover:text-danger" onClick={() => setStates(states.filter((_, j) => j !== i).map((x) => ({ ...x, transitionsTo: x.transitionsTo.filter((t) => t !== s.name) })))}><Trash2 className="size-4" /></button>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 pl-6 text-xs">
@@ -270,7 +273,7 @@ export function AuditPage() {
     <div>
       <PageHeader title="Audit log" subtitle="Every sign-in, check-out, check-in, state change, download, share and admin action."
         actions={<Select value={action} onChange={(e) => setAction(e.target.value)}>
-          <option value="">All events</option>{["auth.", "item.", "revision.", "file.", "share.", "admin.", "vault.", "token.", "device.", "worker."].map((a) => <option key={a} value={a}>{a.slice(0, -1)}</option>)}
+          <option value="">All events</option>{["auth.", "item.", "revision.", "file.", "share.", "admin.", "vault.", "fusion.", "token.", "device.", "worker."].map((a) => <option key={a} value={a}>{a.slice(0, -1)}</option>)}
         </Select>} />
       {!first.data ? <Spinner /> : (
         <Card className="overflow-x-auto">

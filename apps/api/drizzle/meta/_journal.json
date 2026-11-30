@@ -15,6 +15,13 @@
       "when": 1795819371189,
       "tag": "0001_collections",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796062156756,
+      "tag": "0002_fusion",
+      "breakpoints": true
     }
   ]
 }

@@ -55,7 +55,7 @@ describe("pdm workflow", () => {
     const v = await admin.json("POST", "/api/vaults", { name: "Main", folder: "main", prefix: "AB", digits: 5 });
     vaultId = v.id;
     const detail = await admin.json("GET", `/api/vaults/${vaultId}`);
-    expect(detail.states.map((s: { name: string }) => s.name)).toEqual(["In work", "Prototype", "Released", "Obsolete"]);
+    expect(detail.states.map((s: { name: string }) => s.name)).toEqual(["In work", "Prototype", "Released", "Obsolete", "Fusion 360"]);
   });
 
   it("numbers parts and checks out", async () => {

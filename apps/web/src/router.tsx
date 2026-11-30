@@ -8,6 +8,7 @@ import { ItemPage } from "./pages/Item";
 import { CatalogsPage, ProjectsPage } from "./pages/Collections";
 import { PublicSharePage, SharesPage } from "./pages/Shares";
 import { AccountPage } from "./pages/Account";
+import { FusionAdminPage, FusionPage } from "./pages/Fusion";
 import { AuditPage, SettingsPage, UsersPage, VaultSettingsPage, VaultsPage } from "./pages/Admin";
 import { useMe, useVaults } from "./session";
 import { Toaster } from "./toast";
@@ -45,6 +46,7 @@ const routes = [
     createRoute({ getParentRoute: () => app, path: "/catalogs/$collectionId", component: CatalogsPage }),
     createRoute({ getParentRoute: () => app, path: "/projects", component: ProjectsPage }),
     createRoute({ getParentRoute: () => app, path: "/projects/$collectionId", component: ProjectsPage }),
+    createRoute({ getParentRoute: () => app, path: "/fusion", component: FusionPage }),
     createRoute({ getParentRoute: () => app, path: "/checkouts", component: CheckoutsPage }),
     createRoute({ getParentRoute: () => app, path: "/shares", component: SharesPage }),
     createRoute({ getParentRoute: () => app, path: "/account", component: AccountPage }),
@@ -53,6 +55,7 @@ const routes = [
     createRoute({ getParentRoute: () => app, path: "/admin/vaults/$vaultId", component: VaultSettingsPage }),
     createRoute({ getParentRoute: () => app, path: "/admin/audit", component: AuditPage }),
     createRoute({ getParentRoute: () => app, path: "/admin/settings", component: SettingsPage }),
+    createRoute({ getParentRoute: () => app, path: "/admin/fusion", component: FusionAdminPage }),
   ]),
 ];
 
