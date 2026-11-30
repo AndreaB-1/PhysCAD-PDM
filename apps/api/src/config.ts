@@ -37,5 +37,11 @@ export function loadConfig() {
     maxUploadMb: parseInt(env("MAX_UPLOAD_MB", "512"), 10),
     backupCron: env("BACKUP_CRON", "30 2 * * *"),
     backupKeep: parseInt(env("BACKUP_KEEP", "14"), 10),
+    // Fusion 360 (Autodesk Platform Services). Optional: without them the Fusion 360 section explains how to set it up.
+    apsClientId: process.env.APS_CLIENT_ID || "",
+    apsClientSecret: process.env.APS_CLIENT_SECRET || "",
+    /** Override the callback URL registered with Autodesk (default: <app address>/api/fusion/callback). */
+    apsCallbackUrl: process.env.APS_CALLBACK_URL || "",
+    apsBaseUrl: (process.env.APS_BASE_URL || "https://developer.api.autodesk.com").replace(/\/$/, ""),
   };
 }

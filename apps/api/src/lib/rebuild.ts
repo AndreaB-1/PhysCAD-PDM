@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { baselineUses, baselines, files, items, revisions, states, vaults } from "../db/schema";
+import { baselineUses, baselines, files, fusionLinks, items, revisions, states, vaults } from "../db/schema";
 import type { Ctx } from "./context";
 import { getVault, initialState, rootOf, writeItemRecord } from "./pdm";
 import { safeJoin } from "./storage";
@@ -10,6 +10,10 @@ import { safeJoin } from "./storage";
 type RecordFile = {
   format: string; number: string; description: string; createdAt?: string;
   revisions: Array<{ rev: string; state: string; frozen?: boolean; baselines: Array<{ baseline: number; label: string; status?: string; author?: string; date?: string; comment?: string; files?: Record<string, string> }> }>;
+  fusion?: {
+    hubId: string; projectId: string; lineageId: string; name: string; projectName?: string; folderPath?: string; webUrl?: string | null;
+    lastVersion: number; versions?: Array<{ version: number; versionId: string; label: string; at: string; by: string }>;
+  };
 };
 
 async function sha256File(p: string) {
@@ -42,6 +46,7 @@ export async function rebuildFromDisk(ctx: Ctx, vaultId: string) {
     try {
       await ctx.db.transaction(async (tx) => {
         const [item] = await tx.insert(items).values({ vaultId, number: rec.number, description: rec.description, createdAt: rec.createdAt ? new Date(rec.createdAt) : undefined }).returning();
+        const baselineIds = new Map<string, string>();
         for (const [ri, r] of rec.revisions.entries()) {
           const state = st.find((s) => s.name === r.state) ?? init;
           const [rev] = await tx.insert(revisions).values({ itemId: item!.id, rev: r.rev, revIndex: ri, stateId: state.id, frozen: r.frozen ?? state.freezes }).returning();
@@ -50,6 +55,7 @@ export async function rebuildFromDisk(ctx: Ctx, vaultId: string) {
               revisionId: rev!.id, seq: b.baseline, label: b.label, status: b.status === "wip" ? "wip" : "checked_in",
               authorName: b.author ?? null, comment: b.comment ?? "", createdAt: b.date ? new Date(b.date) : undefined,
             }).returning();
+            baselineIds.set(b.label, bl!.id);
             for (const [kind, name] of Object.entries(b.files ?? {})) {
               const rel = `${rec.number}/${name}`;
               const abs = safeJoin(root, rel);
@@ -59,6 +65,14 @@ export async function rebuildFromDisk(ctx: Ctx, vaultId: string) {
               } catch { report.errors.push(`${rec.number}: missing ${name}`); }
             }
           }
+        }
+        const f = rec.fusion;
+        if (f?.lineageId) {
+          await tx.insert(fusionLinks).values({
+            itemId: item!.id, hubId: f.hubId, projectId: f.projectId, lineageId: f.lineageId, name: f.name,
+            projectName: f.projectName ?? "", folderPath: f.folderPath ?? "", webUrl: f.webUrl ?? null, lastVersion: f.lastVersion,
+            versions: (f.versions ?? []).map((x) => ({ ...x, baselineId: baselineIds.get(x.label) ?? "" })),
+          }).onConflictDoNothing();
         }
       });
       report.imported++;

@@ -3,10 +3,10 @@ import { readFile, rename, mkdir, copyFile, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   baselineFileBase, baselineLabel, findLinkedParts, formatNumber, revLabel,
-  type RevScheme, type UsesEntry,
+  type FusionImportedVersion, type RevScheme, type UsesEntry,
 } from "@plm/shared";
 import {
-  baselineUses, baselines, files, items, locks, revisions, stateHistory, states, users, vaults,
+  baselineUses, baselines, files, fusionLinks, items, locks, revisions, stateHistory, states, users, vaults,
 } from "../db/schema";
 import type { DB, Tx } from "../db";
 import type { Ctx, User } from "./context";
@@ -22,10 +22,12 @@ export const EXT: Record<string, string> = {
 };
 
 export const DEFAULT_STATES = [
-  { name: "In work", color: "#3b82f6", freezes: false, isRelease: false, isInitial: true, allowedRoles: ["admin", "editor"], to: ["Prototype", "Released", "Obsolete"] },
-  { name: "Prototype", color: "#f59e0b", freezes: true, isRelease: false, isInitial: false, allowedRoles: ["admin", "editor"], to: ["Released", "Obsolete"] },
-  { name: "Released", color: "#22c55e", freezes: true, isRelease: true, isInitial: false, allowedRoles: ["admin", "editor"], to: ["Obsolete"] },
-  { name: "Obsolete", color: "#6b7280", freezes: true, isRelease: false, isInitial: false, allowedRoles: ["admin"], to: [] },
+  { name: "In work", color: "#3b82f6", freezes: false, isRelease: false, isInitial: true, isImport: false, allowedRoles: ["admin", "editor"], to: ["Prototype", "Released", "Obsolete"] },
+  { name: "Prototype", color: "#f59e0b", freezes: true, isRelease: false, isInitial: false, isImport: false, allowedRoles: ["admin", "editor"], to: ["Released", "Obsolete"] },
+  { name: "Released", color: "#22c55e", freezes: true, isRelease: true, isInitial: false, isImport: false, allowedRoles: ["admin", "editor"], to: ["Obsolete"] },
+  { name: "Obsolete", color: "#6b7280", freezes: true, isRelease: false, isInitial: false, isImport: false, allowedRoles: ["admin"], to: [] },
+  // Items imported from Fusion 360 start here. "Revise" starts an In work revision to rebuild them in PhysCAD.
+  { name: "Fusion 360", color: "#14b8a6", freezes: true, isRelease: false, isInitial: false, isImport: true, allowedRoles: ["admin", "editor"], to: ["Released", "Obsolete"] },
 ] as const;
 
 export function rootOf(ctx: Ctx, v: Vault) {
@@ -46,7 +48,7 @@ export async function getItem(db: DB | Tx, id: string) {
 export async function createDefaultStates(db: DB | Tx, vaultId: string) {
   const rows = await db.insert(states).values(DEFAULT_STATES.map((s, i) => ({
     vaultId, name: s.name, color: s.color, sort: i, freezes: s.freezes, isRelease: s.isRelease,
-    isInitial: s.isInitial, allowedRoles: [...s.allowedRoles], transitionsTo: [],
+    isInitial: s.isInitial, isImport: s.isImport, allowedRoles: [...s.allowedRoles], transitionsTo: [],
   }))).returning();
   const byName = new Map(rows.map((r) => [r.name, r.id]));
   for (const s of DEFAULT_STATES) {
@@ -354,6 +356,106 @@ export async function changeState(ctx: Ctx, user: User, role: string, revisionId
   return r;
 }
 
+// ---------------------------------------------------------------- Fusion 360 imports
+
+export async function importState(db: DB | Tx, vaultId: string) {
+  const [s] = await db.select().from(states)
+    .where(and(eq(states.vaultId, vaultId), eq(states.isImport, true), eq(states.archived, false))).limit(1);
+  if (!s) throw conflict("This vault has no lifecycle state for Fusion 360 imports: an administrator can mark one in the vault's lifecycle settings", "no_import_state");
+  return s;
+}
+
+export type FusionSource = {
+  hubId: string; projectId: string; lineageId: string; name: string; projectName: string; folderPath: string;
+  webUrl: string | null; version: number; versionId: string;
+};
+
+/**
+ * Bring one version of a Fusion 360 design into the PDM from files the user exported (a STEP, plus an optional picture).
+ * The first import creates the item in the vault's import state; later ones add a checked-in baseline to it,
+ * as long as its latest revision is still in that state.
+ */
+export async function importFromFusion(ctx: Ctx, user: User, input: {
+  vaultId: string | null; description: string | null; comment: string; source: FusionSource; incoming: IncomingFile[];
+}) {
+  const { source, incoming } = input;
+  if (!incoming.some((f) => f.kind === "step")) throw badRequest("The STEP file exported from Fusion 360 is required");
+  for (const f of incoming) if (f.kind !== "step" && f.kind !== "png") throw badRequest(`Unexpected file ${f.kind}: send step (and optionally png)`);
+  const comment = input.comment.trim() || `Imported from Fusion 360: ${source.name} v${source.version}`;
+
+  const r = await ctx.db.transaction(async (tx) => {
+    // One import of a design at a time, so two people can't create two items for it.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"fusion:" + source.lineageId}))`);
+    const [link] = await tx.select().from(fusionLinks).where(eq(fusionLinks.lineageId, source.lineageId));
+    let item: Item;
+    let v: Vault;
+    let rev: typeof revisions.$inferSelect;
+    let created = false;
+    if (link) {
+      await tx.execute(sql`select id from items where id = ${link.itemId} for update`);
+      item = await getItem(tx, link.itemId);
+      v = await getVault(tx, item.vaultId);
+      if (input.vaultId && input.vaultId !== v.id) throw conflict(`This design is already imported as ${item.number} in ${v.name}`, "already_imported");
+      const done = link.versions.find((x) => x.version === source.version);
+      if (done) throw conflict(`Version ${source.version} is already imported as ${item.number} ${done.label}`, "version_imported");
+      const [lock] = await tx.select().from(locks).where(eq(locks.itemId, item.id));
+      if (lock) throw conflict(`${item.number} is checked out: check it in or cancel the check-out first`, "locked");
+      rev = await latestRevision(tx, item.id);
+      const [st] = await tx.select().from(states).where(eq(states.id, rev.stateId));
+      if (!st?.isImport) {
+        throw conflict(`${item.number} has moved on from Fusion 360 (revision ${rev.rev} is ${st?.name ?? "in another state"}): it can't be updated from Fusion any more`, "not_import_state");
+      }
+    } else {
+      if (!input.vaultId) throw badRequest("Choose the vault to import into");
+      v = await getVault(tx, input.vaultId);
+      const description = normalizeDescription(v, input.description ?? source.name);
+      const st = await importState(tx, v.id);
+      const [bumped] = await tx.update(vaults).set({ nextNumber: sql`${vaults.nextNumber} + 1` })
+        .where(eq(vaults.id, v.id)).returning({ n: vaults.nextNumber });
+      const number = formatNumber(v.prefix, v.digits, bumped!.n - 1);
+      [item] = await tx.insert(items).values({ vaultId: v.id, number, description, createdBy: user.id }).returning() as [Item];
+      [rev] = await tx.insert(revisions).values({
+        itemId: item.id, rev: revLabel(0, v.revScheme), revIndex: 0, stateId: st.id, frozen: st.freezes, createdBy: user.id,
+      }).returning() as [typeof revisions.$inferSelect];
+      await tx.insert(stateHistory).values({ revisionId: rev.id, toStateId: st.id, userId: user.id, note: `Imported from Fusion 360 (${source.name} v${source.version})` });
+      created = true;
+    }
+
+    const [last] = await tx.select().from(baselines).where(eq(baselines.revisionId, rev.id)).orderBy(desc(baselines.seq)).limit(1);
+    const seq = (last?.seq ?? 0) + 1;
+    if (v.revScheme === "numeric" && seq > 999) throw conflict(`Revision ${rev.rev} has 999 baselines`);
+    const label = baselineLabel(rev.rev, seq, v.revScheme);
+    const [b] = await tx.insert(baselines).values({
+      revisionId: rev.id, seq, label, status: "checked_in", authorId: user.id, authorName: user.name, comment, uses: [],
+    }).returning();
+    const root = rootOf(ctx, v);
+    const base = baselineFileBase(item.number, rev.rev, seq, v.revScheme);
+    for (const f of incoming) {
+      const rel = `${item.number}/${base}.${EXT[f.kind]}`;
+      const abs = safeJoin(root, rel);
+      await mkdir(path.dirname(abs), { recursive: true });
+      await rename(f.tmpPath, abs);
+      await tx.insert(files).values({ baselineId: b!.id, kind: f.kind, relPath: rel, size: f.size, sha256: f.sha256 });
+    }
+    const entry: FusionImportedVersion = { version: source.version, versionId: source.versionId, baselineId: b!.id, label, at: new Date().toISOString(), by: user.name };
+    const linkValues = {
+      hubId: source.hubId, projectId: source.projectId, name: source.name, projectName: source.projectName,
+      folderPath: source.folderPath, webUrl: source.webUrl, updatedAt: new Date(),
+    };
+    if (link) {
+      await tx.update(fusionLinks).set({
+        ...linkValues, lastVersion: Math.max(link.lastVersion, source.version), versions: [...link.versions, entry],
+      }).where(eq(fusionLinks.itemId, item.id));
+    } else {
+      await tx.insert(fusionLinks).values({ ...linkValues, itemId: item.id, lineageId: source.lineageId, lastVersion: source.version, versions: [entry] });
+    }
+    await tx.update(items).set({ updatedAt: new Date() }).where(eq(items.id, item.id));
+    return { item, vault: v, baseline: b!, created };
+  });
+  await writeItemRecord(ctx, r.item.id);
+  return r;
+}
+
 // ---------------------------------------------------------------- reading
 
 export async function itemDetail(db: DB, itemId: string) {
@@ -394,7 +496,7 @@ export async function itemDetail(db: DB, itemId: string) {
 }
 
 export function pickState(s: State) {
-  return { id: s.id, name: s.name, color: s.color, freezes: s.freezes, isRelease: s.isRelease, isInitial: s.isInitial, allowedRoles: s.allowedRoles, transitionsTo: s.transitionsTo, sort: s.sort };
+  return { id: s.id, name: s.name, color: s.color, freezes: s.freezes, isRelease: s.isRelease, isInitial: s.isInitial, isImport: s.isImport, allowedRoles: s.allowedRoles, transitionsTo: s.transitionsTo, sort: s.sort };
 }
 
 /** Write <vault>/<NUMBER>/<NUMBER>.json: a human-readable record used by "rebuild index from disk". */
@@ -402,9 +504,15 @@ export async function writeItemRecord(ctx: Ctx, itemId: string) {
   try {
     const d = await itemDetail(ctx.db, itemId);
     const v = await getVault(ctx.db, d.item.vaultId);
+    const [fusion] = await ctx.db.select().from(fusionLinks).where(eq(fusionLinks.itemId, itemId));
     const record = {
       format: "plm-lite-item", version: 1,
       number: d.item.number, description: d.item.description, type: d.item.type, createdAt: d.item.createdAt,
+      ...(fusion ? { fusion: {
+        hubId: fusion.hubId, projectId: fusion.projectId, lineageId: fusion.lineageId, name: fusion.name,
+        projectName: fusion.projectName, folderPath: fusion.folderPath, webUrl: fusion.webUrl, lastVersion: fusion.lastVersion,
+        versions: fusion.versions.map(({ baselineId: _b, ...v }) => v),
+      } } : {}),
       revisions: [...d.revisions].reverse().map((r) => ({
         rev: r.rev, state: r.state.name, frozen: r.frozen, createdAt: r.createdAt, history: [...r.history].reverse(),
         baselines: [...r.baselines].reverse().map((b) => ({

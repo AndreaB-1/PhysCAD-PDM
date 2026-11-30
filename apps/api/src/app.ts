@@ -16,6 +16,7 @@ import { vaultRoutes } from "./routes/vaults";
 import { itemRoutes } from "./routes/items";
 import { shareRoutes } from "./routes/shares";
 import { collectionRoutes } from "./routes/collections";
+import { fusionRoutes } from "./routes/fusion";
 
 export async function buildApp(ctx: Ctx, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({
@@ -83,6 +84,7 @@ export async function buildApp(ctx: Ctx, opts: { logger?: boolean } = {}): Promi
     await itemRoutes(api, ctx);
     await shareRoutes(api, ctx);
     await collectionRoutes(api, ctx);
+    await fusionRoutes(api, ctx);
   }, { prefix: "/api" });
 
   // Single-page app
