@@ -197,7 +197,21 @@ function isDesign(type: string) {
   return /fusion360:Design$/i.test(type) || /:FusionDesign$/i.test(type);
 }
 
-function toEntry(item: any, version: any | undefined): FusionEntry {
+/**
+ * The design's page on Fusion's website, for hubs whose API answers carry no links.webView (Fusion team hubs).
+ * Fusion project ids are "a." + base64("business:<team>#<project number>"); the page is
+ * https://<team>.autodesk360.com/g/projects/<project number>/data/<base64url of the version id>.
+ */
+export function fusionWebUrl(projectId: string, versionId: string | null | undefined): string | null {
+  if (!versionId || !projectId.startsWith("a.")) return null;
+  let decoded: string;
+  try { decoded = Buffer.from(projectId.slice(2), "base64").toString("utf8"); } catch { return null; }
+  const m = decoded.match(/^[a-z]+:([a-z0-9-]+)#(\d+)$/i);
+  if (!m) return null;
+  return `https://${m[1]!.toLowerCase()}.autodesk360.com/g/projects/${m[2]}/data/${Buffer.from(versionId).toString("base64url")}`;
+}
+
+function toEntry(item: any, version: any | undefined, projectId: string): FusionEntry {
   const a = item.attributes ?? {};
   const va = version?.attributes ?? {};
   if (item.type === "folders") {
@@ -217,7 +231,8 @@ function toEntry(item: any, version: any | undefined): FusionEntry {
     modifiedAt: va.lastModifiedTime ?? a.lastModifiedTime ?? null, modifiedBy: va.lastModifiedUserName ?? a.lastModifiedUserName ?? null,
     version: typeof va.versionNumber === "number" ? va.versionNumber : null,
     versionId: version?.id ?? item.relationships?.tip?.data?.id ?? null,
-    webUrl: item.links?.webView?.href ?? version?.links?.webView?.href ?? null,
+    webUrl: item.links?.webView?.href ?? version?.links?.webView?.href
+      ?? fusionWebUrl(projectId, version?.id ?? item.relationships?.tip?.data?.id),
   };
 }
 
@@ -226,14 +241,14 @@ export async function folderContents(ctx: Ctx, projectId: string, folderId: stri
   const versions = new Map(included.filter((x) => x.type === "versions").map((x) => [x.id, x]));
   return data
     .filter((x) => !x.attributes?.hidden)
-    .map((x) => toEntry(x, versions.get(x.relationships?.tip?.data?.id)))
+    .map((x) => toEntry(x, versions.get(x.relationships?.tip?.data?.id), projectId))
     .sort((a, b) => (a.kind === "folder" ? 0 : 1) - (b.kind === "folder" ? 0 : 1) || a.name.localeCompare(b.name));
 }
 
 export async function designDetail(ctx: Ctx, projectId: string, itemId: string) {
   const body: any = await apsJson(ctx, `/data/v1/projects/${seg(projectId)}/items/${seg(itemId)}`);
   const tip = (body?.included ?? []).find((x: any) => x.type === "versions");
-  const entry = toEntry(body.data, tip);
+  const entry = toEntry(body.data, tip, projectId);
   const parentId: string | null = body.data?.relationships?.parent?.data?.id ?? null;
   const { data } = await apsList(ctx, `/data/v1/projects/${seg(projectId)}/items/${seg(itemId)}/versions?page[limit]=100`);
   const versions: FusionVersion[] = data.map((v) => {
