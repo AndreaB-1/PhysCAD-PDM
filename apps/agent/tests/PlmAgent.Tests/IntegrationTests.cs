@@ -125,6 +125,12 @@ public class IntegrationTests(ITestOutputHelper log)
         d = await agent.Api!.Item(fusionId);
         Assert.Contains(d.Latest!.Files, f => f.Kind == "native");
         lock (notices) Assert.Contains(notices, n => n.Contains("started from the geometry of 01.001"));
+        // Opening it while it's checked out, asking for the Fusion baseline (STEP only), opens the working copy.
+        await agent.HandleUrl($"plmlite://open?server={Uri.EscapeDataString(Server)}&item={fusionId}&baseline={d.Current!.Id}");
+        Assert.True(PhysCad.SamePath(fake.ActiveFile!, fusionPath));
+        // Your other PC (agent2, same user) gets the newest PhysCAD file (02.001), not an error about 01.001.
+        await agent2.HandleUrl($"plmlite://open?server={Uri.EscapeDataString(Server)}&item={fusionId}&baseline={d.Revisions[^1].Baselines[0].Id}");
+        Assert.Equal($"{(string)fusion["number"]!}_02.001.physcad", Path.GetFileName(fake.ActiveFile!));
 
         // 10. Without a STEP import command in PhysCAD, the STEP is left in the workspace with a warning.
         fake.HasStepImport = false;

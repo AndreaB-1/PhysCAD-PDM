@@ -82,7 +82,9 @@ export function ItemPage() {
   const hasNative = all.some((b) => b.files.some((f) => f.kind === "native"));
   const checkoutLink = `plmlite://checkout?server=${encodeURIComponent(location.origin)}&item=${d.item.id}`;
   const nextRev = revLabel(d.revisions.length, d.vault.revScheme as RevScheme);
-  const openLink = `plmlite://open?server=${encodeURIComponent(location.origin)}&item=${d.item.id}${selected ? `&baseline=${selected.id}` : ""}`;
+  // Ask for a specific baseline only if it has a PhysCAD file; otherwise the agent opens your working copy (or the newest PhysCAD file).
+  const openBaseline = selected?.files.some((f) => f.kind === "native") ? selected.id : null;
+  const openLink = `plmlite://open?server=${encodeURIComponent(location.origin)}&item=${d.item.id}${openBaseline ? `&baseline=${openBaseline}` : ""}`;
 
   return (
     <div className="mx-auto max-w-7xl">
