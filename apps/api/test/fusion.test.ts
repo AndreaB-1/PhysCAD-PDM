@@ -134,15 +134,17 @@ afterAll(async () => {
 describe("Fusion web links", () => {
   // "a." + base64("business:myteam1234#20250101000000001"), like a Fusion team project id.
   const project = "a." + Buffer.from("business:myteam1234#20250101000000001").toString("base64");
-  it("builds the design's page on Fusion's website from the project and version ids", () => {
-    const v = "urn:adsk.wipprod:fs.file:vf.abcDEF123?version=12";
-    expect(fusionWebUrl(project, v)).toBe(`https://myteam1234.autodesk360.com/g/projects/20250101000000001/data/${Buffer.from(v).toString("base64url")}`);
-    expect(Buffer.from(v).toString("base64url")).not.toMatch(/[+/=]/);
+  it("builds the design's page on Fusion's website from the project, folder and design ids", () => {
+    const folder = "urn:adsk.wipprod:fs.folder:co.abcDEF-12_x";
+    const item = "urn:adsk.wipprod:dm.lineage:ghiJKL345";
+    const b64 = (s: string) => Buffer.from(s).toString("base64url");
+    expect(fusionWebUrl(project, folder, item)).toBe(`https://myteam1234.autodesk360.com/g/projects/20250101000000001/data/${b64(folder)}/${b64(item)}/viewer`);
+    expect(b64(folder) + b64(item)).not.toMatch(/[+/=]/);
   });
   it("gives up on ids it doesn't recognise", () => {
-    expect(fusionWebUrl("b.abc", "urn:v")).toBeNull();
-    expect(fusionWebUrl("a." + Buffer.from("something else").toString("base64"), "urn:v")).toBeNull();
-    expect(fusionWebUrl(project, null)).toBeNull();
+    expect(fusionWebUrl("b.abc", "urn:f", "urn:i")).toBeNull();
+    expect(fusionWebUrl("a." + Buffer.from("something else").toString("base64"), "urn:f", "urn:i")).toBeNull();
+    expect(fusionWebUrl(project, null, "urn:i")).toBeNull();
   });
 });
 
@@ -212,7 +214,8 @@ describe("Fusion 360", () => {
   it("builds the web link when Autodesk sends none", async () => {
     aps.noWebView = true;
     try {
-      const built = `https://myteam1234.autodesk360.com/g/projects/20250101000000001/data/${Buffer.from(ver(aps.tipVersion)).toString("base64url")}`;
+      const b64 = (s: string) => Buffer.from(s).toString("base64url");
+      const built = `https://myteam1234.autodesk360.com/g/projects/20250101000000001/data/${b64(ROOT)}/${b64(DESIGN)}/viewer`;
       const d = await a.json("GET", `/api/fusion/projects/${encodeURIComponent(PROJECT)}/items/${encodeURIComponent(DESIGN)}`);
       expect(d.webUrl).toBe(built);
       const entries = await a.json("GET", `/api/fusion/projects/${encodeURIComponent(PROJECT)}/folders/${encodeURIComponent(ROOT)}`);

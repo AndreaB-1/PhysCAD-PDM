@@ -200,18 +200,20 @@ function isDesign(type: string) {
 /**
  * The design's page on Fusion's website, for hubs whose API answers carry no links.webView (Fusion team hubs).
  * Fusion project ids are "a." + base64("business:<team>#<project number>"); the page is
- * https://<team>.autodesk360.com/g/projects/<project number>/data/<base64url of the version id>.
+ * https://<team>.autodesk360.com/g/projects/<project number>/data/<base64url folder id>/<base64url item id>/viewer
+ * (the folder the design is in, then the design's lineage id; taken from a real Fusion team page).
  */
-export function fusionWebUrl(projectId: string, versionId: string | null | undefined): string | null {
-  if (!versionId || !projectId.startsWith("a.")) return null;
+export function fusionWebUrl(projectId: string, folderId: string | null | undefined, itemId: string | null | undefined): string | null {
+  if (!folderId || !itemId || !projectId.startsWith("a.")) return null;
   let decoded: string;
   try { decoded = Buffer.from(projectId.slice(2), "base64").toString("utf8"); } catch { return null; }
   const m = decoded.match(/^[a-z]+:([a-z0-9-]+)#(\d+)$/i);
   if (!m) return null;
-  return `https://${m[1]!.toLowerCase()}.autodesk360.com/g/projects/${m[2]}/data/${Buffer.from(versionId).toString("base64url")}`;
+  const b64 = (s: string) => Buffer.from(s).toString("base64url");
+  return `https://${m[1]!.toLowerCase()}.autodesk360.com/g/projects/${m[2]}/data/${b64(folderId)}/${b64(itemId)}/viewer`;
 }
 
-function toEntry(item: any, version: any | undefined, projectId: string): FusionEntry {
+function toEntry(item: any, version: any | undefined, projectId: string, folderId?: string | null): FusionEntry {
   const a = item.attributes ?? {};
   const va = version?.attributes ?? {};
   if (item.type === "folders") {
@@ -232,7 +234,7 @@ function toEntry(item: any, version: any | undefined, projectId: string): Fusion
     version: typeof va.versionNumber === "number" ? va.versionNumber : null,
     versionId: version?.id ?? item.relationships?.tip?.data?.id ?? null,
     webUrl: item.links?.webView?.href ?? version?.links?.webView?.href
-      ?? fusionWebUrl(projectId, version?.id ?? item.relationships?.tip?.data?.id),
+      ?? fusionWebUrl(projectId, item.relationships?.parent?.data?.id ?? folderId, item.id),
   };
 }
 
@@ -241,7 +243,7 @@ export async function folderContents(ctx: Ctx, projectId: string, folderId: stri
   const versions = new Map(included.filter((x) => x.type === "versions").map((x) => [x.id, x]));
   return data
     .filter((x) => !x.attributes?.hidden)
-    .map((x) => toEntry(x, versions.get(x.relationships?.tip?.data?.id), projectId))
+    .map((x) => toEntry(x, versions.get(x.relationships?.tip?.data?.id), projectId, folderId))
     .sort((a, b) => (a.kind === "folder" ? 0 : 1) - (b.kind === "folder" ? 0 : 1) || a.name.localeCompare(b.name));
 }
 
