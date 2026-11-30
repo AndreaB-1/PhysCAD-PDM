@@ -5,7 +5,7 @@ using System.Web;
 
 namespace PlmAgent.Core;
 
-public enum NoticeLevel { Info, Success, Error }
+public enum NoticeLevel { Info, Success, Warning, Error }
 
 /// <summary>
 /// The agent's work: sign in, open / check out, upload saves, check in, cancel, new part.
@@ -199,6 +199,8 @@ public sealed class AgentService : IDisposable
             path = Path.Combine(Workspace.Root, PhysCadFile.BaselineFileName(d.Item.Number, rev, 1, d.Vault.RevScheme));
             if (!await PhysCad.IsRunning()) throw new InvalidOperationException("Open PhysCAD first: the new part is created there.");
             await PhysCad.CreateNew(path, PhysCadFile.DocumentName(d.Item.Number, d.Item.Description));
+            // An item imported from elsewhere (Fusion 360) has a STEP but no PhysCAD file: start from that geometry.
+            await BringInSourceStep(d, path);
         }
         var copy = new WorkingCopy
         {
@@ -211,6 +213,44 @@ public sealed class AgentService : IDisposable
         // A part created just now was saved before it was registered: upload that first save.
         if (latest is null && File.Exists(path)) QueueSave(path);
         return path;
+    }
+
+    /// <summary>
+    /// The newest checked-in baseline with a STEP and no PhysCAD file (an item imported from Fusion 360), if any.
+    /// </summary>
+    internal static Baseline? SourceStepBaseline(ItemDetail d) =>
+        d.Revisions.SelectMany(r => r.Baselines)
+            .Where(b => b.Status == "checked_in")
+            .OrderByDescending(b => b.CreatedAt)
+            .FirstOrDefault() is { } b && b.Files.Any(f => f.Kind == "step") && !b.Files.Any(f => f.Kind == "native") ? b : null;
+
+    /// <summary>
+    /// Download the source STEP next to the new document and import it into PhysCAD, then save.
+    /// If PhysCAD has no import command the agent can find, the STEP stays in the workspace for the person to drag in.
+    /// </summary>
+    async Task BringInSourceStep(ItemDetail d, string docPath)
+    {
+        var src = SourceStepBaseline(d);
+        var step = src?.Files.First(f => f.Kind == "step");
+        if (src is null || step is null) return;
+        var stepPath = Path.Combine(Workspace.Root, $"{d.Item.Number} {src.Label} source.step");
+        try
+        {
+            await RequireApi().Download(step.Id, stepPath);
+            var tool = await PhysCad.ImportStep(stepPath);
+            if (tool is null)
+            {
+                Say($"{d.Item.Number}: PhysCAD has no STEP import command the agent could find. Drag {Path.GetFileName(stepPath)} (in your workspace) into PhysCAD, then save.", NoticeLevel.Warning);
+                return;
+            }
+            await PhysCad.Save(docPath);
+            Log($"Imported {Path.GetFileName(stepPath)} with {tool}");
+            Say($"{d.Item.Number}: started from the geometry of {src.Label}.", NoticeLevel.Success);
+        }
+        catch (Exception e)
+        {
+            Say($"{d.Item.Number}: couldn't import the STEP from {src.Label} ({e.Message}). It's in your workspace as {Path.GetFileName(stepPath)}: drag it into PhysCAD, then save.", NoticeLevel.Warning);
+        }
     }
 
     static Baseline? FindBaseline(ItemDetail d, string? id) =>

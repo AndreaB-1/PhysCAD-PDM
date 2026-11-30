@@ -216,7 +216,7 @@ static class Toast
 
     public static void Show(string text, NoticeLevel level)
     {
-        var accent = level switch { NoticeLevel.Error => Color.Parse("#ef4444"), NoticeLevel.Success => Color.Parse("#10b981"), _ => Color.Parse("#2563eb") };
+        var accent = level switch { NoticeLevel.Error => Color.Parse("#ef4444"), NoticeLevel.Warning => Color.Parse("#f59e0b"), NoticeLevel.Success => Color.Parse("#10b981"), _ => Color.Parse("#2563eb") };
         var w = new Window
         {
             SystemDecorations = SystemDecorations.None,
@@ -252,6 +252,6 @@ static class Toast
         w.Closed += (_, _) => open.Remove(w);
         w.PointerPressed += (_, _) => w.Close();
         w.Show();
-        DispatcherTimer.RunOnce(() => { if (w.IsVisible) w.Close(); }, TimeSpan.FromSeconds(level == NoticeLevel.Error ? 9 : 5));
+        DispatcherTimer.RunOnce(() => { if (w.IsVisible) w.Close(); }, TimeSpan.FromSeconds(level is NoticeLevel.Error or NoticeLevel.Warning ? 9 : 5));
     }
 }

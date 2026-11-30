@@ -17,6 +17,10 @@ public sealed class FakePhysCad : IDisposable
     public string? ActiveFile { get; set; }
     public List<string> Calls { get; } = new();
     public string SessionId { get; } = Guid.NewGuid().ToString("N");
+    /// <summary>Whether tools/list offers a STEP import tool (PhysCAD's real name for it is unconfirmed).</summary>
+    public bool HasStepImport { get; set; } = true;
+    /// <summary>Files imported into the active document, in order.</summary>
+    public List<string> Imported { get; } = new();
 
     // A 1×1 PNG.
     public const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -56,6 +60,16 @@ public sealed class FakePhysCad : IDisposable
         }
         if (msg["id"] is null) { res.StatusCode = 202; res.Close(); return; }
         if (ctx.Request.Headers["Mcp-Session-Id"] != SessionId) { res.StatusCode = 400; await Write(res, "{\"error\":\"bad session\"}", "application/json"); return; }
+        if (method == "tools/list")
+        {
+            var tools = new JsonArray(
+                new JsonObject { ["name"] = "document_new", ["inputSchema"] = new JsonObject { ["type"] = "object" } },
+                new JsonObject { ["name"] = "document_addToFile", ["description"] = "Add a PhysCAD file", ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["path"] = new JsonObject() } } });
+            if (HasStepImport)
+                tools.Add(new JsonObject { ["name"] = "file_import", ["description"] = "Import a STEP/STL file into the active document", ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["path"] = new JsonObject(), ["format"] = new JsonObject() } } });
+            await Json(res, Reply(msg, new JsonObject { ["tools"] = tools }));
+            return;
+        }
 
         var p = msg["params"]!;
         var tool = (string)p["name"]!;
@@ -67,6 +81,8 @@ public sealed class FakePhysCad : IDisposable
             "document_rename" => Do(() => { }),
             "document_saveAs" => Do(() => { var path = (string)args["path"]!; File.WriteAllText(path, Doc(Path.GetFileNameWithoutExtension(path))); ActiveFile = path; }),
             "document_open" => Do(() => { ActiveFile = (string)args["path"]!; }),
+            "file_import" => Do(() => { if (!File.ReadAllText((string)args["path"]!).StartsWith("ISO-10303-21")) throw new InvalidOperationException("not STEP"); lock (Imported) Imported.Add((string)args["path"]!); }),
+            "document_save" => Do(() => { var path = (string)args["path"]!; File.WriteAllText(path, Doc(Path.GetFileNameWithoutExtension(path)).Replace("\"box\"", "\"import\"")); }),
             "document_get" => new JsonObject { ["file"] = ActiveFile, ["name"] = "doc" },
             "tab_list" => new JsonArray(),
             "file_exportStep" => Do(() => File.WriteAllText((string)args["path"]!, "ISO-10303-21;\nEND-ISO-10303-21;\n")),

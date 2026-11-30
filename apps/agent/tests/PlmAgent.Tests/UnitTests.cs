@@ -49,6 +49,38 @@ public class PhysCadFileTests
     }
 }
 
+public class StepImportToolTests
+{
+    static JsonObject Tool(string name, string? description = null, params string[] props)
+    {
+        var p = new JsonObject();
+        foreach (var x in props) p[x] = new JsonObject();
+        return new JsonObject { ["name"] = name, ["description"] = description, ["inputSchema"] = new JsonObject { ["type"] = "object", ["properties"] = p } };
+    }
+
+    [Fact]
+    public void PrefersAKnownName()
+    {
+        var found = PhysCad.FindStepImport([Tool("mesh_importStl", "Import an STL", "path"), Tool("file_import", "Import a file", "path", "format")]);
+        Assert.Equal(("file_import", "path", true), found);
+    }
+
+    [Fact]
+    public void FallsBackToAnyImportToolThatMentionsStep()
+    {
+        var found = PhysCad.FindStepImport([Tool("document_addToFile", "Add a PhysCAD file", "path"), Tool("geometry_importCad", "Import STEP or IGES geometry", "file")]);
+        Assert.Equal(("geometry_importCad", "file", false), found);
+    }
+
+    [Fact]
+    public void NoneWhenThereIsNoImport()
+    {
+        Assert.Null(PhysCad.FindStepImport([Tool("document_addToFile", "Add a PhysCAD file (linked)", "path"), Tool("file_exportStep", "Export STEP", "path")]));
+        // An import tool with no file argument can't be used.
+        Assert.Null(PhysCad.FindStepImport([Tool("file_import", "Import STEP", "url")]));
+    }
+}
+
 public class McpTests
 {
     [Fact]
