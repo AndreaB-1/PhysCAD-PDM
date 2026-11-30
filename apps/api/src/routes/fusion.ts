@@ -237,13 +237,16 @@ export async function fusionRoutes(app: FastifyInstance, ctx: Ctx) {
     // What's in Fusion now (best effort: the item page works without the Autodesk connection).
     let latestVersion: number | null = null;
     let liveError: string | null = null;
+    // Items imported before the link could be built have none stored: take it from Fusion now.
+    let webUrl = l.webUrl;
     try {
       const d = await designDetail(ctx, l.projectId, l.lineageId);
       latestVersion = d.versions[0]?.version ?? null;
+      webUrl ??= d.entry.webUrl;
     } catch (e) { liveError = (e as Error).message; }
     return {
       hubId: l.hubId, projectId: l.projectId, lineageId: l.lineageId, name: l.name, projectName: l.projectName, folderPath: l.folderPath,
-      webUrl: l.webUrl, lastVersion: l.lastVersion, versions: l.versions, latestVersion, liveError,
+      webUrl, lastVersion: l.lastVersion, versions: l.versions, latestVersion, liveError,
       updatable: !!latest?.s.isImport,
     };
   });

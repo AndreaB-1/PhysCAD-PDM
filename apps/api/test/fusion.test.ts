@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Agent, makeApp, signInAdmin } from "./helpers";
+import { fusionWebUrl } from "../src/lib/fusion";
 
 // ---------------------------------------------------------------- a fake Autodesk Platform Services
 
@@ -13,7 +14,8 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 const STEP = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
 
 const HUB = "a.hub1";
-const PROJECT = "a.proj1";
+// Shaped like a Fusion team project id: "a." + base64("business:<team>#<project number>").
+const PROJECT = "a." + Buffer.from("business:myteam1234#20250101000000001").toString("base64");
 const ROOT = "urn:adsk.wipprod:fs.folder:co.root";
 const SUB = "urn:adsk.wipprod:fs.folder:co.sub";
 const DESIGN = "urn:adsk.wipprod:dm.lineage:bracket";
@@ -25,6 +27,8 @@ const aps = {
   tipVersion: 2,
   tokens: { access: "access-1", refresh: "refresh-1", n: 1, expiresIn: 3600 },
   grants: [] as string[],
+  /** Like real Fusion team hubs: no links.webView in the answers. */
+  noWebView: false,
   calls: [] as string[],
 };
 
@@ -33,14 +37,14 @@ function versionJson(n: number) {
     type: "versions", id: ver(n),
     attributes: { name: "Bracket", displayName: "Bracket", versionNumber: n, lastModifiedTime: `2026-0${n}-01T10:00:00Z`, lastModifiedUserName: "Designer", createTime: `2026-0${n}-01T10:00:00Z`, createUserName: "Designer", fileType: "f3d", extension: { type: "versions:autodesk.fusion360:Design" } },
     relationships: { thumbnails: { meta: { link: { href: `${aps.base}/modelderivative/v2/designdata/${Buffer.from(ver(n)).toString("base64url")}/thumbnail?guid=x` } } } },
-    links: { webView: { href: "https://myteam.autodesk360.com/g/data/bracket" } },
+    ...(aps.noWebView ? {} : { links: { webView: { href: "https://myteam.autodesk360.com/g/data/bracket" } } }),
   };
 }
 const designItem = () => ({
   type: "items", id: DESIGN,
   attributes: { displayName: "Bracket", createTime: "2026-01-01T10:00:00Z", createUserName: "Designer", lastModifiedTime: "2026-03-01T10:00:00Z", lastModifiedUserName: "Designer", hidden: false, extension: { type: "items:autodesk.fusion360:Design" } },
   relationships: { tip: { data: { type: "versions", id: ver(aps.tipVersion) } }, parent: { data: { type: "folders", id: ROOT } } },
-  links: { webView: { href: "https://myteam.autodesk360.com/g/data/bracket" } },
+  ...(aps.noWebView ? {} : { links: { webView: { href: "https://myteam.autodesk360.com/g/data/bracket" } } }),
 });
 
 function handler(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -127,6 +131,21 @@ afterAll(async () => {
   for (const k of ["APS_CLIENT_ID", "APS_CLIENT_SECRET", "APS_BASE_URL", "APS_CALLBACK_URL"]) delete process.env[k];
 });
 
+describe("Fusion web links", () => {
+  // "a." + base64("business:myteam1234#20250101000000001"), like a Fusion team project id.
+  const project = "a." + Buffer.from("business:myteam1234#20250101000000001").toString("base64");
+  it("builds the design's page on Fusion's website from the project and version ids", () => {
+    const v = "urn:adsk.wipprod:fs.file:vf.abcDEF123?version=12";
+    expect(fusionWebUrl(project, v)).toBe(`https://myteam1234.autodesk360.com/g/projects/20250101000000001/data/${Buffer.from(v).toString("base64url")}`);
+    expect(Buffer.from(v).toString("base64url")).not.toMatch(/[+/=]/);
+  });
+  it("gives up on ids it doesn't recognise", () => {
+    expect(fusionWebUrl("b.abc", "urn:v")).toBeNull();
+    expect(fusionWebUrl("a." + Buffer.from("something else").toString("base64"), "urn:v")).toBeNull();
+    expect(fusionWebUrl(project, null)).toBeNull();
+  });
+});
+
 describe("Fusion 360", () => {
   it("gives new vaults a frozen Fusion 360 state for imports", async () => {
     const v = await a.json("GET", `/api/vaults/${vaultId}`);
@@ -188,6 +207,17 @@ describe("Fusion 360", () => {
     const raw = await a.json("GET", `/api/fusion/raw?project=${PROJECT}&item=${encodeURIComponent(DESIGN)}`);
     expect(raw.item.data.id).toBe(DESIGN);
     expect(raw.versions.data[0].attributes.versionNumber).toBe(2);
+  });
+
+  it("builds the web link when Autodesk sends none", async () => {
+    aps.noWebView = true;
+    try {
+      const built = `https://myteam1234.autodesk360.com/g/projects/20250101000000001/data/${Buffer.from(ver(aps.tipVersion)).toString("base64url")}`;
+      const d = await a.json("GET", `/api/fusion/projects/${encodeURIComponent(PROJECT)}/items/${encodeURIComponent(DESIGN)}`);
+      expect(d.webUrl).toBe(built);
+      const entries = await a.json("GET", `/api/fusion/projects/${encodeURIComponent(PROJECT)}/folders/${encodeURIComponent(ROOT)}`);
+      expect(entries.find((e: any) => e.id === DESIGN).webUrl).toBe(built);
+    } finally { aps.noWebView = false; }
   });
 
   it("serves and caches a design's preview", async () => {
