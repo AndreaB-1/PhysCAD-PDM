@@ -154,11 +154,20 @@ public sealed class AgentService : IDisposable
         var d = await api.Item(itemId);
         string path;
         var mine = d.Lock is not null && d.Lock.UserId == Config.UserId;
-        if (mine && (string.IsNullOrEmpty(baselineId) || baselineId == d.Latest?.Id))
+        var asked = FindBaseline(d, baselineId);
+        static bool HasNative(Baseline? b) => b?.Files.Any(f => f.Kind == "native") == true;
+        // Checked out to you: your working copy, unless you asked for an older baseline that has a PhysCAD file.
+        // (A baseline with only a STEP, e.g. a Fusion 360 import, can't be opened as itself.)
+        if (mine && (asked is null || asked.Id == d.Latest?.Id || !HasNative(asked)))
             path = await EnsureWorkingCopy(d);
         else
         {
-            var b = FindBaseline(d, baselineId) ?? d.Current ?? d.Latest ?? throw new InvalidOperationException($"{d.Item.Number} has no saved baselines yet.");
+            var b = (HasNative(asked) ? asked : null)
+                ?? (HasNative(d.Current) ? d.Current : null)
+                ?? d.Revisions.SelectMany(r => r.Baselines).Where(HasNative).OrderByDescending(x => x.CreatedAt).FirstOrDefault()
+                ?? throw new InvalidOperationException(SourceStepBaseline(d) is not null
+                    ? $"{d.Item.Number} has no PhysCAD file yet: use “Open in PhysCAD (new revision)” to start one from its STEP."
+                    : $"{d.Item.Number} has no saved PhysCAD file yet.");
             path = await DownloadBaseline(d, b, Workspace.ViewDir, readOnly: true);
         }
         await OpenInPhysCad(path);
