@@ -23,6 +23,10 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
       TZ: ${TZ:-UTC}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-512}
+      # Fusion 360 (optional): the Autodesk app's keys, see README → Fusion 360.
+      APS_CLIENT_ID: ${APS_CLIENT_ID:-}
+      APS_CLIENT_SECRET: ${APS_CLIENT_SECRET:-}
+      APS_CALLBACK_URL: ${APS_CALLBACK_URL:-}
     volumes:
       - ${VAULTS_PATH:?set VAULTS_PATH to the NAS folder that holds the vaults}:/vaults
       - app-data:/data

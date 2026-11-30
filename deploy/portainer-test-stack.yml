@@ -14,6 +14,10 @@ services:
       ROLE: app
       DB_HOST: db
       DB_PASSWORD: plm-test
+      # Fusion 360 (optional): set these in Portainer's environment variables to try it.
+      APS_CLIENT_ID: ${APS_CLIENT_ID:-}
+      APS_CLIENT_SECRET: ${APS_CLIENT_SECRET:-}
+      APS_CALLBACK_URL: ${APS_CALLBACK_URL:-}
     volumes:
       - vaults:/vaults
       - app-data:/data

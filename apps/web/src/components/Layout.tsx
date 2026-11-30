@@ -1,7 +1,7 @@
 import { Link, Outlet, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Box, ChevronDown, Clock, FileLock2, Link2, LogOut, Moon, Search, Settings, ShieldCheck, Sun, Users, Database, ScrollText, Star, User, Monitor, Library, FolderKanban, Menu, X } from "lucide-react";
+import { Box, ChevronDown, Clock, FileLock2, Link2, LogOut, Moon, Search, Settings, ShieldCheck, Sun, Users, Database, ScrollText, Star, User, Monitor, Library, FolderKanban, Menu, X, Cloud } from "lucide-react";
 import { get, post } from "../api";
 import { useMe, useVaults } from "../session";
 import { cx, Spinner } from "./ui";
@@ -101,6 +101,7 @@ export function AppLayout() {
           <div className="pt-3 pb-1 pl-2.5 text-[11px] font-semibold tracking-wider text-muted uppercase">Organise</div>
           <NavItem to="/catalogs" icon={<Library />} active={path.startsWith("/catalogs")}>Catalogs</NavItem>
           <NavItem to="/projects" icon={<FolderKanban />} active={path.startsWith("/projects")}>Projects</NavItem>
+          <NavItem to="/fusion" icon={<Cloud />} active={path === "/fusion"}>Fusion 360</NavItem>
           <div className="pt-3 pb-1 pl-2.5 text-[11px] font-semibold tracking-wider text-muted uppercase">You</div>
           <NavItem to="/checkouts" icon={<FileLock2 />} active={path === "/checkouts"}>My check-outs</NavItem>
           <NavItem to="/shares" icon={<Link2 />} active={path === "/shares"}>Shared links</NavItem>
@@ -108,6 +109,7 @@ export function AppLayout() {
             <div className="pt-3 pb-1 pl-2.5 text-[11px] font-semibold tracking-wider text-muted uppercase">Admin</div>
             <NavItem to="/admin/users" icon={<Users />} active={path.startsWith("/admin/users")}>Users</NavItem>
             <NavItem to="/admin/vaults" icon={<Database />} active={path.startsWith("/admin/vaults")}>Vaults</NavItem>
+            <NavItem to="/admin/fusion" icon={<Cloud />} active={path.startsWith("/admin/fusion")}>Fusion 360</NavItem>
             <NavItem to="/admin/audit" icon={<ScrollText />} active={path.startsWith("/admin/audit")}>Audit log</NavItem>
             <NavItem to="/admin/settings" icon={<Settings />} active={path.startsWith("/admin/settings")}>Settings</NavItem>
           </>}
