@@ -19,6 +19,9 @@ public sealed class FakePhysCad : IDisposable
     public string SessionId { get; } = Guid.NewGuid().ToString("N");
     /// <summary>Whether tools/list offers a STEP import tool (PhysCAD's real name for it is unconfirmed).</summary>
     public bool HasStepImport { get; set; } = true;
+    /// <summary>How many view_capture calls answer without an image, and how many engine_tasks calls say busy.</summary>
+    public int EmptyCaptures { get; set; }
+    public int BusyAnswers { get; set; }
     /// <summary>Files imported into the active document, in order.</summary>
     public List<string> Imported { get; } = new();
 
@@ -88,11 +91,12 @@ public sealed class FakePhysCad : IDisposable
             "file_exportStep" => Do(() => File.WriteAllText((string)args["path"]!, "ISO-10303-21;\nEND-ISO-10303-21;\n")),
             "file_export" => Do(() => File.WriteAllBytes((string)args["path"]!, Encoding.ASCII.GetBytes("glTF\u0002\0\0\0"))),
             "component_activate" => Do(() => { }),
-            "view_capture" => new JsonObject { ["__image"] = "data:image/png;base64," + Png },
+            "view_capture" => EmptyCaptures > 0 ? Do(() => EmptyCaptures--) : new JsonObject { ["__image"] = "data:image/png;base64," + Png },
+            "engine_tasks" => new JsonObject { ["busy"] = BusyAnswers-- > 0 },
             _ => throw new InvalidOperationException("unknown tool " + tool),
         };
         // Pictures come back as MCP image content, like a real MCP server sends them.
-        var content = tool == "view_capture"
+        var content = tool == "view_capture" && result["__image"] is not null
             ? new JsonObject { ["type"] = "image", ["data"] = Png, ["mimeType"] = "image/png" }
             : new JsonObject { ["type"] = "text", ["text"] = result.ToJsonString() };
         var payload = Reply(msg, new JsonObject { ["content"] = new JsonArray(content) });

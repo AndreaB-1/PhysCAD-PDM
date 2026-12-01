@@ -293,7 +293,57 @@ public sealed class PhysCad(McpClient mcp)
         return f.Tool;
     }
 
-    /// <summary>Export STEP, GLB and a picture of the active document into <paramref name="folder"/>. Missing exports are skipped (and logged).</summary>
+    /// <summary>Pause between picture attempts, and between "is PhysCAD busy?" checks.</summary>
+    public TimeSpan PictureRetryDelay { get; set; } = TimeSpan.FromSeconds(2);
+    public TimeSpan IdlePollDelay { get; set; } = TimeSpan.FromMilliseconds(500);
+    public TimeSpan MaxIdleWait { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Wait while PhysCAD reports running engine tasks (engine_tasks → busy), up to <see cref="MaxIdleWait"/>.
+    /// Returns at once if PhysCAD can't tell (no such tool, or an answer without "busy").
+    /// </summary>
+    public async Task WaitUntilIdle()
+    {
+        var until = DateTime.UtcNow + MaxIdleWait;
+        while (DateTime.UtcNow < until)
+        {
+            JsonNode? r;
+            try { r = await Mcp.Call("engine_tasks"); } catch { return; }
+            if (r?["busy"] is not JsonValue v) return;
+            var busy = v.TryGetValue(out bool b) ? b : v.TryGetValue(out int n) ? n > 0 : false;
+            if (!busy) return;
+            await Task.Delay(IdlePollDelay);
+        }
+    }
+
+    /// <summary>
+    /// A picture of the active document: waits until PhysCAD is idle, and tries twice.
+    /// Returns null (and logs why) if PhysCAD gives no image.
+    /// </summary>
+    public async Task<byte[]?> CapturePicture(Action<string>? log = null)
+    {
+        string? why = null;
+        for (var attempt = 1; attempt <= 2; attempt++)
+        {
+            if (attempt > 1) await Task.Delay(PictureRetryDelay);
+            await WaitUntilIdle();
+            try { await Mcp.Call("component_activate", new Dictionary<string, object?> { ["id"] = "root" }); } catch { }
+            try
+            {
+                var cap = await Mcp.Call("view_capture", new Dictionary<string, object?> { ["width"] = 800, ["height"] = 600 });
+                if (FindImage(cap) is { } bytes) return bytes;
+                why = "view_capture returned no image: " + Truncate(cap?.ToJsonString(), 300);
+            }
+            catch (Exception e) { why = "Picture failed: " + e.Message; }
+            log?.Invoke($"{why} (attempt {attempt})");
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Export a picture, STEP and GLB of the active document into <paramref name="folder"/>. Missing exports are skipped (and logged).
+    /// The picture comes first, while PhysCAD is idle after the save; big exports can keep it busy for a while.
+    /// </summary>
     public async Task<Dictionary<string, string>> ExportDerived(string folder, string baseName, Action<string>? log = null)
     {
         Directory.CreateDirectory(folder);
@@ -301,19 +351,11 @@ public sealed class PhysCad(McpClient mcp)
         var step = Path.Combine(folder, baseName + ".step");
         var glb = Path.Combine(folder, baseName + ".glb");
         var png = Path.Combine(folder, baseName + ".png");
+        if (await CapturePicture(log) is { } picture) { await File.WriteAllBytesAsync(png, picture); outFiles["png"] = png; }
         try { await Mcp.Call("file_exportStep", new Dictionary<string, object?> { ["path"] = step }); if (File.Exists(step)) outFiles["step"] = step; else log?.Invoke("STEP export wrote no file"); }
         catch (Exception e) { log?.Invoke("STEP export failed: " + e.Message); }
         try { await Mcp.Call("file_export", new Dictionary<string, object?> { ["format"] = "glb", ["path"] = glb }); if (File.Exists(glb)) outFiles["glb"] = glb; else log?.Invoke("GLB export wrote no file"); }
         catch (Exception e) { log?.Invoke("GLB export failed: " + e.Message); }
-        try
-        {
-            try { await Mcp.Call("component_activate", new Dictionary<string, object?> { ["id"] = "root" }); } catch { }
-            var cap = await Mcp.Call("view_capture", new Dictionary<string, object?> { ["width"] = 800, ["height"] = 600 });
-            var bytes = FindImage(cap);
-            if (bytes is not null) { await File.WriteAllBytesAsync(png, bytes); outFiles["png"] = png; }
-            else log?.Invoke("view_capture returned no image: " + Truncate(cap?.ToJsonString(), 300));
-        }
-        catch (Exception e) { log?.Invoke("Picture failed: " + e.Message); }
         return outFiles;
     }
 
