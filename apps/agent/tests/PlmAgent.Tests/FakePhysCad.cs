@@ -22,6 +22,9 @@ public sealed class FakePhysCad : IDisposable
     /// <summary>How many view_capture calls answer without an image, and how many engine_tasks calls say busy.</summary>
     public int EmptyCaptures { get; set; }
     public int BusyAnswers { get; set; }
+    /// <summary>Exports answer "no bodies" this many times (an import still running); NoBodiesAfterImport sets it on each file_import.</summary>
+    public int NoBodies { get; set; }
+    public int NoBodiesAfterImport { get; set; }
     /// <summary>Files imported into the active document, in order.</summary>
     public List<string> Imported { get; } = new();
 
@@ -78,23 +81,15 @@ public sealed class FakePhysCad : IDisposable
         var tool = (string)p["name"]!;
         var args = p["arguments"] as JsonObject ?? new JsonObject();
         lock (Calls) Calls.Add(tool);
-        JsonNode result = tool switch
+        JsonNode result;
+        try { result = Run(tool, args); }
+        catch (InvalidOperationException e)
         {
-            "document_new" => Do(() => { ActiveFile = null; }),
-            "document_rename" => Do(() => { }),
-            "document_saveAs" => Do(() => { var path = (string)args["path"]!; File.WriteAllText(path, Doc(Path.GetFileNameWithoutExtension(path))); ActiveFile = path; }),
-            "document_open" => Do(() => { ActiveFile = (string)args["path"]!; }),
-            "file_import" => Do(() => { if (!File.ReadAllText((string)args["path"]!).StartsWith("ISO-10303-21")) throw new InvalidOperationException("not STEP"); lock (Imported) Imported.Add((string)args["path"]!); }),
-            "document_save" => Do(() => { var path = (string)args["path"]!; File.WriteAllText(path, Doc(Path.GetFileNameWithoutExtension(path)).Replace("\"box\"", "\"import\"")); }),
-            "document_get" => new JsonObject { ["file"] = ActiveFile, ["name"] = "doc" },
-            "tab_list" => new JsonArray(),
-            "file_exportStep" => Do(() => File.WriteAllText((string)args["path"]!, "ISO-10303-21;\nEND-ISO-10303-21;\n")),
-            "file_export" => Do(() => File.WriteAllBytes((string)args["path"]!, Encoding.ASCII.GetBytes("glTF\u0002\0\0\0"))),
-            "component_activate" => Do(() => { }),
-            "view_capture" => EmptyCaptures > 0 ? Do(() => EmptyCaptures--) : new JsonObject { ["__image"] = "data:image/png;base64," + Png },
-            "engine_tasks" => new JsonObject { ["busy"] = BusyAnswers-- > 0 },
-            _ => throw new InvalidOperationException("unknown tool " + tool),
-        };
+            // Like PhysCAD: a failed tool is an MCP error result with the message as text.
+            var err = Reply(msg, new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = e.Message }), ["isError"] = true });
+            await Write(res, $"event: message\ndata: {err.ToJsonString()}\n\n", "text/event-stream");
+            return;
+        }
         // Pictures come back as MCP image content, like a real MCP server sends them.
         var content = tool == "view_capture" && result["__image"] is not null
             ? new JsonObject { ["type"] = "image", ["data"] = Png, ["mimeType"] = "image/png" }
@@ -102,6 +97,29 @@ public sealed class FakePhysCad : IDisposable
         var payload = Reply(msg, new JsonObject { ["content"] = new JsonArray(content) });
         res.ContentType = "text/event-stream";
         await Write(res, $"event: message\ndata: {payload.ToJsonString()}\n\n", "text/event-stream");
+    }
+
+    JsonNode Run(string tool, JsonObject args)
+    {
+        return tool switch
+        {
+            "document_new" => Do(() => { ActiveFile = null; }),
+            "document_rename" => Do(() => { }),
+            "document_saveAs" => Do(() => { var path = (string)args["path"]!; File.WriteAllText(path, Doc(Path.GetFileNameWithoutExtension(path))); ActiveFile = path; }),
+            "document_open" => Do(() => { ActiveFile = (string)args["path"]!; }),
+            "file_import" => Do(() => { NoBodies = NoBodiesAfterImport; if (!File.ReadAllText((string)args["path"]!).StartsWith("ISO-10303-21")) throw new InvalidOperationException("not STEP"); lock (Imported) Imported.Add((string)args["path"]!); }),
+            "document_save" => Do(() => { var path = (string)args["path"]!; File.WriteAllText(path, Doc(Path.GetFileNameWithoutExtension(path)).Replace("\"box\"", "\"import\"")); }),
+            "document_get" => new JsonObject { ["file"] = ActiveFile, ["name"] = "doc" },
+            "tab_list" => new JsonArray(),
+            "file_exportStep" when NoBodies > 0 => Do(() => { NoBodies--; throw new InvalidOperationException("There are no bodies to export"); }),
+            "file_export" when NoBodies > 0 => Do(() => { NoBodies--; throw new InvalidOperationException("There are no bodies to export"); }),
+            "file_exportStep" => Do(() => File.WriteAllText((string)args["path"]!, "ISO-10303-21;\nEND-ISO-10303-21;\n")),
+            "file_export" => Do(() => File.WriteAllBytes((string)args["path"]!, Encoding.ASCII.GetBytes("glTF\u0002\0\0\0"))),
+            "component_activate" => Do(() => { }),
+            "view_capture" => EmptyCaptures > 0 ? Do(() => EmptyCaptures--) : new JsonObject { ["__image"] = "data:image/png;base64," + Png },
+            "engine_tasks" => new JsonObject { ["busy"] = BusyAnswers-- > 0 },
+            _ => throw new InvalidOperationException("unknown tool " + tool),
+        };
     }
 
     public static string Doc(string name, params string[] links) => new JsonObject

@@ -109,9 +109,14 @@ public class IntegrationTests(ITestOutputHelper log)
 
         // 9. An item imported from Fusion 360 (a STEP, no PhysCAD file): the checkout link starts revision 02
         //    and creates the PhysCAD document from that STEP; its first save is uploaded.
+        // Like PhysCAD, the import is still running when file_import returns: exports say "no bodies" a few times.
+        fake.NoBodiesAfterImport = 3;
         var fusion = JsonNode.Parse(await http.GetStringAsync($"{Control}/fusion-item"))!;
         var fusionId = (string)fusion["itemId"]!;
+        int Opens() { lock (fake.Calls) return fake.Calls.Count(c => c == "document_open"); }
+        var opensBefore = Opens();
         await agent.HandleUrl($"plmlite://checkout?server={Uri.EscapeDataString(Server)}&item={fusionId}");
+        Assert.Equal(opensBefore, Opens()); // created in PhysCAD, not opened a second time
         d = await agent.Api!.Item(fusionId);
         Assert.Equal("02", d.Revisions[0].Rev);
         Assert.Equal(cfg.UserId, d.Lock!.UserId);
@@ -122,15 +127,26 @@ public class IntegrationTests(ITestOutputHelper log)
         Assert.True(PhysCad.SamePath(fake.ActiveFile!, fusionPath));
         Assert.Contains("\"import\"", File.ReadAllText(fusionPath));
         await Until(() => agent.Workspace.ByItem(fusionId)?.LastBaselineLabel == "02.001", "first PhysCAD save of the Fusion item uploaded");
+        await Until(async () => (await agent.Api!.Item(fusionId)).Latest!.Files.Count == 4, "first save of the Fusion item has its picture, STEP and GLB");
         d = await agent.Api!.Item(fusionId);
         Assert.Contains(d.Latest!.Files, f => f.Kind == "native");
+        fake.NoBodiesAfterImport = 0;
         lock (notices) Assert.Contains(notices, n => n.Contains("started from the geometry of 01.001"));
         // Opening it while it's checked out, asking for the Fusion baseline (STEP only), opens the working copy.
         await agent.HandleUrl($"plmlite://open?server={Uri.EscapeDataString(Server)}&item={fusionId}&baseline={d.Current!.Id}");
         Assert.True(PhysCad.SamePath(fake.ActiveFile!, fusionPath));
+        Assert.Equal(opensBefore, Opens()); // already the active document: no second tab
         // Your other PC (agent2, same user) gets the newest PhysCAD file (02.001), not an error about 01.001.
         await agent2.HandleUrl($"plmlite://open?server={Uri.EscapeDataString(Server)}&item={fusionId}&baseline={d.Revisions[^1].Baselines[0].Id}");
         Assert.Equal($"{(string)fusion["number"]!}_02.001.physcad", Path.GetFileName(fake.ActiveFile!));
+
+        // A save while PhysCAD shows another document: no exports, and a warning that says why.
+        fake.ActiveFile = Path.Combine(root, "elsewhere", "SOMETHING_ELSE.physcad");
+        File.WriteAllText(fusionPath, File.ReadAllText(fusionPath) + " ");
+        await Until(() => agent.Workspace.ByItem(fusionId)?.LastBaselineLabel == "02.002", "save while another document is active");
+        await Until(() => { lock (notices) return notices.Any(n => n.StartsWith("Warning") && n.Contains("SOMETHING_ELSE.physcad")); }, "warning about the other document");
+        Assert.Equal(new[] { "native" }, (await agent.Api!.Item(fusionId)).Latest!.Files.Select(f => f.Kind));
+        fake.ActiveFile = fusionPath;
 
         // 10. Without a STEP import command in PhysCAD, the STEP is left in the workspace with a warning.
         fake.HasStepImport = false;

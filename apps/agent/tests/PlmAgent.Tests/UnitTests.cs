@@ -81,6 +81,24 @@ public class PictureTests
     }
 
     [Fact]
+    public async Task WaitsForBodiesWhenTheDocumentIsntReadyYet()
+    {
+        using var fake = new FakePhysCad { NoBodies = 3 };
+        var dir = Directory.CreateTempSubdirectory("plm-pic-").FullName;
+        var log = new List<string>();
+        var files = await Make(fake).ExportDerived(dir, "AB00001_02.001", log.Add);
+        Assert.Equal(new[] { "glb", "png", "step" }, files.Keys.OrderBy(k => k));
+        Assert.Contains(log, l => l.Contains("no bodies to export") && l.Contains("attempt 1"));
+    }
+
+    [Fact]
+    public async Task WaitForBodiesGivesUpAfterItsTimeLimit()
+    {
+        using var fake = new FakePhysCad { NoBodies = 1000 };
+        Assert.False(await Make(fake).WaitForBodies(TimeSpan.FromMilliseconds(100)));
+    }
+
+    [Fact]
     public async Task GivesUpAfterTwoEmptyCaptures()
     {
         using var fake = new FakePhysCad { EmptyCaptures = 2 };

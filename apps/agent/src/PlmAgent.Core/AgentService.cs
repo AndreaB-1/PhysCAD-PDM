@@ -153,13 +153,14 @@ public sealed class AgentService : IDisposable
         var api = RequireApi();
         var d = await api.Item(itemId);
         string path;
+        var created = false;
         var mine = d.Lock is not null && d.Lock.UserId == Config.UserId;
         var asked = FindBaseline(d, baselineId);
         static bool HasNative(Baseline? b) => b?.Files.Any(f => f.Kind == "native") == true;
         // Checked out to you: your working copy, unless you asked for an older baseline that has a PhysCAD file.
         // (A baseline with only a STEP, e.g. a Fusion 360 import, can't be opened as itself.)
         if (mine && (asked is null || asked.Id == d.Latest?.Id || !HasNative(asked)))
-            path = await EnsureWorkingCopy(d);
+            (path, created) = await EnsureWorkingCopy(d);
         else
         {
             var b = (HasNative(asked) ? asked : null)
@@ -170,7 +171,8 @@ public sealed class AgentService : IDisposable
                     : $"{d.Item.Number} has no saved PhysCAD file yet.");
             path = await DownloadBaseline(d, b, Workspace.ViewDir, readOnly: true);
         }
-        await OpenInPhysCad(path);
+        // A document the agent has just created is already open in PhysCAD: opening its file again gave a second tab.
+        if (!created) await OpenInPhysCad(path);
         return path;
     }
 
@@ -186,16 +188,18 @@ public sealed class AgentService : IDisposable
         }
         else if (d.Lock.UserId != Config.UserId)
             throw new InvalidOperationException($"{d.Item.Number} is checked out by {d.Lock.User ?? "someone else"}.");
-        var path = await EnsureWorkingCopy(d);
-        await OpenInPhysCad(path);
+        var (path, created) = await EnsureWorkingCopy(d);
+        if (!created) await OpenInPhysCad(path);
         return path;
     }
 
     /// <summary>Make sure the checked-out item has a writable file in the workspace; download or create it.</summary>
-    async Task<string> EnsureWorkingCopy(ItemDetail d)
+    /// <returns>The working copy's path, and whether it was just created in PhysCAD (and so is already open there).</returns>
+    async Task<(string Path, bool Created)> EnsureWorkingCopy(ItemDetail d)
     {
         var existing = Workspace.ByItem(d.Item.Id);
-        if (existing is not null && File.Exists(existing.Path)) return existing.Path;
+        if (existing is not null && File.Exists(existing.Path)) return (existing.Path, false);
+        var created = false;
         string path;
         var latest = d.Latest;
         if (latest is not null && latest.Files.Any(f => f.Kind == "native"))
@@ -208,6 +212,7 @@ public sealed class AgentService : IDisposable
             path = Path.Combine(Workspace.Root, PhysCadFile.BaselineFileName(d.Item.Number, rev, 1, d.Vault.RevScheme));
             if (!await PhysCad.IsRunning()) throw new InvalidOperationException("Open PhysCAD first: the new part is created there.");
             await PhysCad.CreateNew(path, PhysCadFile.DocumentName(d.Item.Number, d.Item.Description));
+            created = true;
             // An item imported from elsewhere (Fusion 360) has a STEP but no PhysCAD file: start from that geometry.
             await BringInSourceStep(d, path);
         }
@@ -221,7 +226,7 @@ public sealed class AgentService : IDisposable
         Changed?.Invoke();
         // A part created just now was saved before it was registered: upload that first save.
         if (latest is null && File.Exists(path)) QueueSave(path);
-        return path;
+        return (path, created);
     }
 
     /// <summary>
@@ -252,6 +257,8 @@ public sealed class AgentService : IDisposable
                 Say($"{d.Item.Number}: PhysCAD has no STEP import command the agent could find. Drag {Path.GetFileName(stepPath)} (in your workspace) into PhysCAD, then save.", NoticeLevel.Warning);
                 return;
             }
+            // The import can still be running when its command returns: save once the bodies are there.
+            if (!await PhysCad.WaitForBodies(TimeSpan.FromSeconds(60))) Log($"{d.Item.Number}: imported geometry not confirmed before saving");
             await PhysCad.Save(docPath);
             Log($"Imported {Path.GetFileName(stepPath)} with {tool}");
             Say($"{d.Item.Number}: started from the geometry of {src.Label}.", NoticeLevel.Success);
@@ -321,7 +328,7 @@ public sealed class AgentService : IDisposable
         if (!await PhysCad.IsRunning()) throw new InvalidOperationException("Open PhysCAD first: the new part is created there.");
         var created = await api.CreateItem(vaultId, description.Trim().ToUpperInvariant(), Machine, Workspace.Root);
         var d = await api.Item(created.Id);
-        var path = await EnsureWorkingCopy(d);
+        var (path, _) = await EnsureWorkingCopy(d);
         Say($"{d.Item.Number} - {d.Item.Description} created and checked out.", NoticeLevel.Success);
         return path;
     }
@@ -397,10 +404,17 @@ public sealed class AgentService : IDisposable
     {
         try
         {
-            if (!await PhysCad.IsRunning()) return;
+            if (!await PhysCad.IsRunning()) { Log($"{copy.Number} {b.Label}: picture/3D export skipped: PhysCAD isn't running"); return; }
             // Export only if the saved file is the one PhysCAD is showing: never switch the person's tabs behind their back.
-            var active = await PhysCad.ActiveFile();
-            if (active is null || !PhysCad.SamePath(active, path)) return;
+            var doc = await PhysCad.ActiveDocument();
+            var active = PhysCad.FileOf(doc);
+            if (active is null || !PhysCad.SamePath(active, path))
+            {
+                var json = doc?.ToJsonString() ?? "null";
+                Log($"{copy.Number} {b.Label}: picture/3D export skipped: saved {path}, PhysCAD's document_get says {(json.Length > 1500 ? json[..1500] + "…" : json)}");
+                Say($"{copy.Number} {b.Label}: no picture or 3D model this time: PhysCAD reported {(active is null ? "no file" : Path.GetFileName(active))} as the open document, not {Path.GetFileName(path)}. Details in .plm/agent.log.", NoticeLevel.Warning);
+                return;
+            }
             var dir = Path.Combine(Workspace.TmpDir, b.Id);
             var files = await PhysCad.ExportDerived(dir, Path.GetFileNameWithoutExtension(path), m => Log($"{copy.Number} {b.Label}: {m}"));
             if (files.Count > 0) await RequireApi().AttachFiles(b.Id, files);

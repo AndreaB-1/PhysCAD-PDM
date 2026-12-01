@@ -207,17 +207,43 @@ public sealed class PhysCad(McpClient mcp)
 
     public async Task Open(string path)
     {
+        // Already the active document: nothing to do (tab_list may not name tabs by file, so check this first).
+        try { if (await ActiveFile() is { } active && SamePath(active, path)) return; } catch { }
         // If it's already open in a tab, switch to it instead of opening a second copy.
         var tab = await FindTab(path);
         if (tab is not null) { await Mcp.Call("tab_switch", new Dictionary<string, object?> { ["id"] = tab }); return; }
         await Mcp.Call("document_open", new Dictionary<string, object?> { ["path"] = path });
     }
 
+    /// <summary>PhysCAD's answer to document_get: what it says is the open document.</summary>
+    public Task<JsonNode?> ActiveDocument() => Mcp.Call("document_get");
+
+    public static string? FileOf(JsonNode? doc) => (string?)doc?["file"] ?? (string?)doc?["path"] ?? (string?)doc?["document"]?["file"];
+
     /// <summary>Path of the active document, if PhysCAD reports one.</summary>
-    public async Task<string?> ActiveFile()
+    public async Task<string?> ActiveFile() => FileOf(await ActiveDocument());
+
+    static bool NoBodies(Exception e) => e.Message.Contains("no bodies", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Wait until the active document has bodies PhysCAD can export (an import can still be running when its command
+    /// returns). Probes with a STEP export to a temporary file. False if it timed out or PhysCAD answered something else.
+    /// </summary>
+    public async Task<bool> WaitForBodies(TimeSpan maxWait)
     {
-        var doc = await Mcp.Call("document_get");
-        return (string?)doc?["file"] ?? (string?)doc?["path"] ?? (string?)doc?["document"]?["file"];
+        var probe = Path.Combine(Path.GetTempPath(), $"plm-probe-{Guid.NewGuid():N}.step");
+        var until = DateTime.UtcNow + maxWait;
+        try
+        {
+            while (true)
+            {
+                await WaitUntilIdle();
+                try { await Mcp.Call("file_exportStep", new Dictionary<string, object?> { ["path"] = probe }); return true; }
+                catch (Exception e) when (NoBodies(e) && DateTime.UtcNow < until) { await Task.Delay(PictureRetryDelay); }
+                catch { return false; }
+            }
+        }
+        finally { try { File.Delete(probe); } catch { } }
     }
 
     public async Task<string?> FindTab(string path)
@@ -351,12 +377,22 @@ public sealed class PhysCad(McpClient mcp)
         var step = Path.Combine(folder, baseName + ".step");
         var glb = Path.Combine(folder, baseName + ".glb");
         var png = Path.Combine(folder, baseName + ".png");
-        if (await CapturePicture(log) is { } picture) { await File.WriteAllBytesAsync(png, picture); outFiles["png"] = png; }
-        try { await Mcp.Call("file_exportStep", new Dictionary<string, object?> { ["path"] = step }); if (File.Exists(step)) outFiles["step"] = step; else log?.Invoke("STEP export wrote no file"); }
-        catch (Exception e) { log?.Invoke("STEP export failed: " + e.Message); }
-        try { await Mcp.Call("file_export", new Dictionary<string, object?> { ["format"] = "glb", ["path"] = glb }); if (File.Exists(glb)) outFiles["glb"] = glb; else log?.Invoke("GLB export wrote no file"); }
-        catch (Exception e) { log?.Invoke("GLB export failed: " + e.Message); }
-        return outFiles;
+        for (var attempt = 1; ; attempt++)
+        {
+            outFiles.Clear();
+            if (await CapturePicture(log) is { } picture) { await File.WriteAllBytesAsync(png, picture); outFiles["png"] = png; }
+            var noBodies = false;
+            try { await Mcp.Call("file_exportStep", new Dictionary<string, object?> { ["path"] = step }); if (File.Exists(step)) outFiles["step"] = step; else log?.Invoke("STEP export wrote no file"); }
+            catch (Exception e) { log?.Invoke($"STEP export failed: {e.Message} (attempt {attempt})"); noBodies = NoBodies(e); }
+            if (noBodies && attempt == 1)
+            {
+                // The document isn't ready yet (e.g. geometry still being imported): wait for it once, then start again.
+                if (await WaitForBodies(TimeSpan.FromSeconds(30))) continue;
+            }
+            try { await Mcp.Call("file_export", new Dictionary<string, object?> { ["format"] = "glb", ["path"] = glb }); if (File.Exists(glb)) outFiles["glb"] = glb; else log?.Invoke("GLB export wrote no file"); }
+            catch (Exception e) { log?.Invoke($"GLB export failed: {e.Message} (attempt {attempt})"); }
+            return outFiles;
+        }
     }
 
     static string Truncate(string? s, int n) => s is null ? "null" : s.Length <= n ? s : s[..n] + "…";
