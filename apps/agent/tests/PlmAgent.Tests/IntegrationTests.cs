@@ -113,7 +113,10 @@ public class IntegrationTests(ITestOutputHelper log)
         fake.NoBodiesAfterImport = 3;
         var fusion = JsonNode.Parse(await http.GetStringAsync($"{Control}/fusion-item"))!;
         var fusionId = (string)fusion["itemId"]!;
+        int Opens() { lock (fake.Calls) return fake.Calls.Count(c => c == "document_open"); }
+        var opensBefore = Opens();
         await agent.HandleUrl($"plmlite://checkout?server={Uri.EscapeDataString(Server)}&item={fusionId}");
+        Assert.Equal(opensBefore, Opens()); // created in PhysCAD, not opened a second time
         d = await agent.Api!.Item(fusionId);
         Assert.Equal("02", d.Revisions[0].Rev);
         Assert.Equal(cfg.UserId, d.Lock!.UserId);
@@ -132,6 +135,7 @@ public class IntegrationTests(ITestOutputHelper log)
         // Opening it while it's checked out, asking for the Fusion baseline (STEP only), opens the working copy.
         await agent.HandleUrl($"plmlite://open?server={Uri.EscapeDataString(Server)}&item={fusionId}&baseline={d.Current!.Id}");
         Assert.True(PhysCad.SamePath(fake.ActiveFile!, fusionPath));
+        Assert.Equal(opensBefore, Opens()); // already the active document: no second tab
         // Your other PC (agent2, same user) gets the newest PhysCAD file (02.001), not an error about 01.001.
         await agent2.HandleUrl($"plmlite://open?server={Uri.EscapeDataString(Server)}&item={fusionId}&baseline={d.Revisions[^1].Baselines[0].Id}");
         Assert.Equal($"{(string)fusion["number"]!}_02.001.physcad", Path.GetFileName(fake.ActiveFile!));

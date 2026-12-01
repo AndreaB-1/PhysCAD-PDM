@@ -207,6 +207,8 @@ public sealed class PhysCad(McpClient mcp)
 
     public async Task Open(string path)
     {
+        // Already the active document: nothing to do (tab_list may not name tabs by file, so check this first).
+        try { if (await ActiveFile() is { } active && SamePath(active, path)) return; } catch { }
         // If it's already open in a tab, switch to it instead of opening a second copy.
         var tab = await FindTab(path);
         if (tab is not null) { await Mcp.Call("tab_switch", new Dictionary<string, object?> { ["id"] = tab }); return; }
