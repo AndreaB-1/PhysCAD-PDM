@@ -252,6 +252,8 @@ public sealed class AgentService : IDisposable
                 Say($"{d.Item.Number}: PhysCAD has no STEP import command the agent could find. Drag {Path.GetFileName(stepPath)} (in your workspace) into PhysCAD, then save.", NoticeLevel.Warning);
                 return;
             }
+            // The import can still be running when its command returns: save once the bodies are there.
+            if (!await PhysCad.WaitForBodies(TimeSpan.FromSeconds(60))) Log($"{d.Item.Number}: imported geometry not confirmed before saving");
             await PhysCad.Save(docPath);
             Log($"Imported {Path.GetFileName(stepPath)} with {tool}");
             Say($"{d.Item.Number}: started from the geometry of {src.Label}.", NoticeLevel.Success);
@@ -397,10 +399,17 @@ public sealed class AgentService : IDisposable
     {
         try
         {
-            if (!await PhysCad.IsRunning()) return;
+            if (!await PhysCad.IsRunning()) { Log($"{copy.Number} {b.Label}: picture/3D export skipped: PhysCAD isn't running"); return; }
             // Export only if the saved file is the one PhysCAD is showing: never switch the person's tabs behind their back.
-            var active = await PhysCad.ActiveFile();
-            if (active is null || !PhysCad.SamePath(active, path)) return;
+            var doc = await PhysCad.ActiveDocument();
+            var active = PhysCad.FileOf(doc);
+            if (active is null || !PhysCad.SamePath(active, path))
+            {
+                var json = doc?.ToJsonString() ?? "null";
+                Log($"{copy.Number} {b.Label}: picture/3D export skipped: saved {path}, PhysCAD's document_get says {(json.Length > 1500 ? json[..1500] + "…" : json)}");
+                Say($"{copy.Number} {b.Label}: no picture or 3D model this time: PhysCAD reported {(active is null ? "no file" : Path.GetFileName(active))} as the open document, not {Path.GetFileName(path)}. Details in .plm/agent.log.", NoticeLevel.Warning);
+                return;
+            }
             var dir = Path.Combine(Workspace.TmpDir, b.Id);
             var files = await PhysCad.ExportDerived(dir, Path.GetFileNameWithoutExtension(path), m => Log($"{copy.Number} {b.Label}: {m}"));
             if (files.Count > 0) await RequireApi().AttachFiles(b.Id, files);
