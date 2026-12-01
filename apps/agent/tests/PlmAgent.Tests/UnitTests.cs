@@ -49,6 +49,50 @@ public class PhysCadFileTests
     }
 }
 
+public class PictureTests
+{
+    static PhysCad Make(FakePhysCad fake) => new(new McpClient(fake.Port))
+    {
+        PictureRetryDelay = TimeSpan.FromMilliseconds(10), IdlePollDelay = TimeSpan.FromMilliseconds(10), MaxIdleWait = TimeSpan.FromSeconds(5),
+    };
+
+    [Fact]
+    public async Task TakesThePictureFirstAfterPhysCadIsIdle()
+    {
+        using var fake = new FakePhysCad { BusyAnswers = 3 };
+        var dir = Directory.CreateTempSubdirectory("plm-pic-").FullName;
+        var files = await Make(fake).ExportDerived(dir, "AB00001_01.001");
+        Assert.Equal(new[] { "glb", "png", "step" }, files.Keys.OrderBy(k => k));
+        lock (fake.Calls)
+        {
+            Assert.Equal(4, fake.Calls.Count(c => c == "engine_tasks"));
+            Assert.True(fake.Calls.IndexOf("view_capture") < fake.Calls.IndexOf("file_exportStep"));
+        }
+    }
+
+    [Fact]
+    public async Task RetriesAnEmptyCaptureOnce()
+    {
+        using var fake = new FakePhysCad { EmptyCaptures = 1 };
+        var log = new List<string>();
+        var png = await Make(fake).CapturePicture(log.Add);
+        Assert.NotNull(png);
+        Assert.Single(log, l => l.Contains("returned no image") && l.Contains("attempt 1"));
+    }
+
+    [Fact]
+    public async Task GivesUpAfterTwoEmptyCaptures()
+    {
+        using var fake = new FakePhysCad { EmptyCaptures = 2 };
+        var dir = Directory.CreateTempSubdirectory("plm-pic-").FullName;
+        var log = new List<string>();
+        var files = await Make(fake).ExportDerived(dir, "AB00001_01.001", log.Add);
+        Assert.False(files.ContainsKey("png"));
+        Assert.True(files.ContainsKey("glb"));
+        Assert.Equal(2, log.Count(l => l.Contains("returned no image")));
+    }
+}
+
 public class StepImportToolTests
 {
     static JsonObject Tool(string name, string? description = null, params string[] props)

@@ -404,6 +404,8 @@ public sealed class AgentService : IDisposable
             var dir = Path.Combine(Workspace.TmpDir, b.Id);
             var files = await PhysCad.ExportDerived(dir, Path.GetFileNameWithoutExtension(path), m => Log($"{copy.Number} {b.Label}: {m}"));
             if (files.Count > 0) await RequireApi().AttachFiles(b.Id, files);
+            if (!files.ContainsKey("png"))
+                Say($"{copy.Number} {b.Label}: PhysCAD didn't return a picture, so this baseline has none (the file{(files.Count > 0 ? " and 3D model were" : " was")} saved). Details in .plm/agent.log in your workspace.", NoticeLevel.Warning);
             try { Directory.Delete(dir, true); } catch { }
         }
         catch (Exception e) { Say($"{copy.Number}: picture/3D export skipped ({e.Message}).", NoticeLevel.Error); }
